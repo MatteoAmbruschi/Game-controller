@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8" />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Ccircle cx=%228%22 cy=%228%22 r=%227%22 fill=%22%238be36b%22/%3E%3C/svg%3E" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Swing Golf</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1a10; color: #fff; font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
+  #view { position: fixed; inset: 0; cursor: grab; touch-action: none; }
+  #view:active { cursor: grabbing; }
+  .hud { position: fixed; pointer-events: none; text-shadow: 0 2px 4px rgba(0,0,0,.6); opacity: 0; transition: opacity .3s; }
+  body.playing .hud { opacity: 1; }
+  .panel { background: rgba(10, 20, 14, .55); backdrop-filter: blur(6px); border-radius: 14px; padding: 12px 16px; }
+  .big { font-size: 30px; font-weight: 700; line-height: 1.1; }
+  .big small { font-size: 18px; opacity: .7; }
+  .dim { opacity: .65; font-size: 14px; }
+  #hud-tl { top: 18px; left: 18px; font-size: 18px; line-height: 1.45; min-width: 220px; }
+  #hud-tl .lie { margin-top: 4px; font-size: 15px; opacity: .8; }
+  #hud-tr { top: 18px; right: 18px; padding: 8px; }
+  #minimap { display: block; border-radius: 8px; }
+  #hud-bl { bottom: 18px; left: 18px; display: flex; gap: 16px; align-items: center; font-size: 17px; }
+  #hud-bl .windbox { text-align: center; font-size: 14px; }
+  #wind { width: 64px; height: 64px; display: block; margin: 0 auto 4px; }
+  #hud-br { bottom: 18px; right: 18px; min-width: 200px; font-size: 18px; }
+  .pl { display: flex; gap: 10px; align-items: center; padding: 3px 6px; border-radius: 8px; }
+  .pl i { width: 14px; height: 14px; border-radius: 50%; background: var(--c); }
+  .pl span { flex: 1; } .pl em { font-style: normal; opacity: .75; width: 34px; text-align: right; }
+  .pl.active { background: rgba(255,255,255,.15); outline: 2px solid var(--c); }
+  #gauge-box { position: fixed; bottom: 92px; right: 18px; text-align: center; pointer-events: none; opacity: 0; transition: opacity .25s;
+    background: rgba(10,20,14,.45); border-radius: 16px; padding: 6px 14px 10px; }
+  body.playing #gauge-box.show { opacity: 1; }
+  #gauge { display: block; width: 240px; height: 150px; }
+  #gauge-label { font-size: 20px; margin-top: -6px; min-height: 26px; text-shadow: 0 2px 4px rgba(0,0,0,.6); }
+  #gauge-label b { font-size: 24px; } #gauge-label .ok { color: #4cd964; }
+  #hud-hint { bottom: 40px; left: 50%; transform: translateX(-50%); font-size: 26px; font-weight: 600; text-align: center; white-space: nowrap; transition: opacity .3s; }
+  #hud-net { top: 4px; left: 50%; transform: translateX(-50%); font-size: 12px; opacity: .6 !important; }
+  body:not(.playing) #hud-net { opacity: 0 !important; }
+  #fps { position: fixed; bottom: 4px; left: 50%; transform: translateX(-50%); font-size: 11px; opacity: .35; pointer-events: none; }
+  #banner { position: fixed; top: 22%; left: 50%; transform: translate(-50%, -20px) scale(.9); opacity: 0; transition: all .35s cubic-bezier(.2,1.4,.4,1); text-align: center; pointer-events: none;
+    font-size: 30px; text-shadow: 0 3px 10px rgba(0,0,0,.6); }
+  #banner.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  #banner .hole { font-size: 64px; font-weight: 800; letter-spacing: 2px; }
+  #banner .res { font-size: 52px; font-weight: 800; }
+  #banner small { display: block; font-size: 24px; font-weight: 500; opacity: .85; }
+  #power { position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%); width: 420px; opacity: 0; transition: opacity .3s; pointer-events: none; font-size: 18px; }
+  #power.show { opacity: 1; }
+  #power .bar { height: 16px; background: rgba(255,255,255,.2); border-radius: 8px; overflow: hidden; }
+  #power .bar div { height: 100%; background: linear-gradient(90deg, #4cd964, #ffd60a 70%, #ff6b35); border-radius: 8px; }
+  #power .bar div.over { background: #ff3b30; }
+  #power .row { display: flex; justify-content: space-between; margin-top: 6px; }
+  #power .dim { text-align: center; margin-top: 2px; }
+  #overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: radial-gradient(ellipse at center, rgba(10,30,15,.55), rgba(5,12,8,.88)); }
+  #overlay.show { display: flex; }
+  .title { text-align: center; max-width: 1100px; padding: 20px; }
+  .title h1 { font-size: 96px; margin: 0 0 20px; letter-spacing: 6px; font-weight: 900; text-shadow: 0 6px 24px rgba(0,0,0,.6); }
+  .title h1 span { color: #8be36b; }
+  .title .cols { display: flex; gap: 40px; text-align: left; justify-content: center; }
+  .title .cols > div { flex: 1; background: rgba(255,255,255,.07); border-radius: 16px; padding: 20px 26px; }
+  .title h3 { margin: 0 0 12px; font-size: 22px; color: #8be36b; }
+  .pads { list-style: none; padding: 0; margin: 0; font-size: 22px; }
+  .pads li { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+  .pads li i { width: 18px; height: 18px; border-radius: 50%; background: var(--c); }
+  .pads small { opacity: .6; font-size: 15px; }
+  .help ol { padding-left: 22px; margin: 0; font-size: 18px; line-height: 1.5; }
+  .help li { margin-bottom: 8px; }
+  .press { font-size: 24px; margin-top: 22px; animation: pulse 1.6s infinite; }
+  .press b { background: #8be36b; color: #10220f; border-radius: 50%; display: inline-block; width: 38px; height: 38px; line-height: 38px; text-align: center; }
+  kbd { font: inherit; font-weight: 700; border: 2px solid #8be36b; border-radius: 6px; padding: 0 8px; }
+  @keyframes pulse { 50% { opacity: .55; } }
+  .opts { margin-top: 26px; display: flex; gap: 40px; justify-content: center; font-size: 20px; opacity: .85; }
+  .card { background: rgba(255,255,255,.08); border-radius: 18px; padding: 26px 34px; text-align: center; }
+  .card h1 { margin: 0 0 8px; font-size: 40px; } .card h2 { color: #ffd60a; margin: 0 0 14px; font-size: 32px; }
+  .card table { border-collapse: collapse; font-size: 22px; margin: 10px auto; }
+  .card th, .card td { padding: 8px 12px; border-bottom: 1px solid rgba(255,255,255,.12); min-width: 44px; }
+  .card tr.pars td, .card tr.pars th { opacity: .6; font-size: 18px; }
+  .card td.under { color: #ff5a5a; font-weight: 700; } .card td.over { color: #8ab4ff; } .card td.tot { font-weight: 700; }
+</style>
+</head>
+<body>
+<div id="view"></div>
+<div id="hud-tl" class="hud panel"></div>
+<div id="hud-tr" class="hud panel"><canvas id="minimap" width="150" height="300"></canvas></div>
+<div id="hud-bl" class="hud panel"><div class="windbox"><canvas id="wind" width="64" height="64"></canvas><span class="windtxt"></span></div><div class="club"></div></div>
+<div id="hud-br" class="hud panel"></div>
+<div id="hud-hint" class="hud"></div>
+<div id="gauge-box"><canvas id="gauge" width="240" height="150"></canvas><div id="gauge-label"></div></div>
+<div id="hud-net" class="hud"></div>
+<div id="banner"></div>
+<div id="power"></div>
+<div id="overlay"></div>
+<div id="fps"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
