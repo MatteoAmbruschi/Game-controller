@@ -3,6 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "desktop:assets": "node scripts/desktop-assets.mjs",
+    "desktop:build": "npm run build && npm run desktop:assets",
+    "desktop": "npm run desktop:build && node scripts/play-desktop.mjs",
+    "desktop:pilot": "npm run desktop:build && node scripts/play-desktop.mjs --pilot",
+    "desktop:package": "pwsh -NoProfile -File scripts/package-desktop.ps1",
     "dev": "node server/src/index.ts",
     "build": "vite build",
     "start": "vite build && node server/src/index.ts --prod",

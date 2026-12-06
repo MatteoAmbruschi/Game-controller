@@ -24,7 +24,7 @@ export class Hud {
   private powerTimer = 0;
 
   hole(n: number, total: number, par: number, length: number, strokes: number, dist: number, lie: string) {
-    this.tl.innerHTML = `<div class="big">Buca ${n}<small>/${total}</small></div>
+    this.tl.innerHTML = `<div class="big">Buca ${n}${total > 1 ? `<small>/${total}</small>` : ' <small>· pilota</small>'}</div>
       <div>Par ${par} · ${Math.round(length)} m</div>
       <div>Colpi: <b>${strokes}</b></div>
       <div>Alla buca: <b>${dist < 10 ? dist.toFixed(1) : Math.round(dist)} m</b></div>

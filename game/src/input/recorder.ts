@@ -8,6 +8,7 @@ import type { Pad } from '../net/controller.ts';
 const KEEP_MS = 12000;
 
 export class SwingRecorder {
+  endpoint = '/api/recordings';
   enabled = true;
   saved = 0;
   lastName = '';
@@ -47,7 +48,7 @@ export class SwingRecorder {
       result, samples,
     };
     try {
-      const r = await fetch('/api/recordings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) });
+      const r = await fetch(this.endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rec) });
       if (!r.ok) return null;
       const { name } = await r.json() as { name: string };
       this.saved++;

@@ -32,9 +32,9 @@ export class ControllerHub {
   private buttonL: Listener<[Pad, number, boolean]>[] = [];
   private listL: Listener<[]>[] = [];
 
-  connect() {
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  connect(url?: string) {
+    const proto = globalThis.location?.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(url ?? `${proto}://${location.host}/ws`);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     ws.onopen = () => { this.connected = true; this.emitList(); };
@@ -42,7 +42,7 @@ export class ControllerHub {
       this.connected = false;
       for (const p of this.pads.values()) if (!p.virtual) p.connected = false;
       this.emitList();
-      setTimeout(() => this.connect(), 1000);
+      setTimeout(() => this.connect(url), 1000);
     };
     ws.onmessage = (ev) => {
       if (typeof ev.data !== 'string') {

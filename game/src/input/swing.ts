@@ -23,6 +23,16 @@ import { Ahrs } from './ahrs.ts';
  */
 export const faceReliability = (satMs: number) => Math.max(0.2, Math.min(1, 1 - (satMs - 40) / 60));
 
+/**
+ * Affidabilità dalla variazione della faccia dentro la finestra satura: lì l'istante esatto dell'impatto
+ * non si conosce, quindi l'incertezza è metà dell'escursione della faccia in quella finestra.
+ * Sugli swing reali: da 2° (faccia ferma, affidabile anche con 60 ms di saturazione) a 80° (inaffidabile).
+ */
+export const faceReliabilityFromSpread = (spreadRad: number) => {
+  const uncDeg = (spreadRad / 2) * (180 / Math.PI);
+  return Math.max(0.2, Math.min(1, 1 - (uncDeg - 4) / 20));
+};
+
 /** impatto quando, dopo il picco, la velocità scende sotto questa frazione (≈20 ms dopo il picco) */
 const BRAKE_RATIO = 0.8;
 
@@ -49,12 +59,17 @@ export interface SwingProfile {
   stillMs: number;
   /** scostamento massimo dalla posizione d'impugnatura naturale per essere "pronti" (rad) */
   readyTilt: number;
+  /**
+   * faccia letta all'istante del picco di velocità (swing pieno: l'impatto è lì, il rilevamento arriva
+   * ~20–40 ms dopo, quando il polso ha già ruotato) invece che al rilevamento (putt: impatto in basso)
+   */
+  faceAtPeak: boolean;
 }
 
 // fullSpeed tarati sugli swing reali (Mi Note 10 Lite, 33 colpi): swing pieno deciso ≈ 22 rad/s di picco,
 // putt lungo ≈ 8 rad/s. Si ritarano con npm run replay sulle registrazioni in recordings/.
-export const FULL_SWING: SwingProfile = { minBackswing: 0.7, downThreshold: 4, fullSpeed: 22, stillThreshold: 0.6, stillMs: 200, readyTilt: 0.6 };
-export const PUTT_SWING: SwingProfile = { minBackswing: 0.07, downThreshold: 0.35, fullSpeed: 8, stillThreshold: 0.15, stillMs: 250, readyTilt: 0.6 };
+export const FULL_SWING: SwingProfile = { minBackswing: 0.7, downThreshold: 4, fullSpeed: 22, stillThreshold: 0.6, stillMs: 200, readyTilt: 0.6, faceAtPeak: true };
+export const PUTT_SWING: SwingProfile = { minBackswing: 0.07, downThreshold: 0.35, fullSpeed: 8, stillThreshold: 0.15, stillMs: 250, readyTilt: 0.6, faceAtPeak: false };
 
 export interface SwingResult {
   speed: number;
@@ -135,6 +150,12 @@ export class SwingDetector {
   private prevTheta = 0;
   private peakSpeed = 0;
   private peakTwist = 0;
+  /** orientamento al picco di velocità (non saturo) */
+  private peakQ: Quat = qIdentity();
+  /** escursione della faccia nella finestra satura (rad), calcolata da impactFace */
+  private faceSpread = 0;
+  /** orientamenti del downswing, per leggere la faccia al centro della finestra satura */
+  private downHist: { t: number; q: Quat; sat: boolean }[] = [];
   private satMs = 0;
   private downMaxAbs: Vec3 = [0, 0, 0];
   private saturated = false;
@@ -268,6 +289,8 @@ export class SwingDetector {
           this.saturated = false;
           this.peakSpeed = this.liveSpeed;
           this.peakTwist = twist;
+          this.peakQ = this.q;
+          this.downHist = [];
           this.satMs = 0;
           this.downMaxAbs = [0, 0, 0];
           this.events.downswing?.();
@@ -290,9 +313,15 @@ export class SwingDetector {
         this.displayTwist = twist;
         if (this.ahrs.saturated) { this.saturated = true; this.satMs += dt * 1000; }
         for (let i = 0; i < 3; i++) this.downMaxAbs[i] = Math.max(this.downMaxAbs[i], Math.abs(this.ahrs.desat[i].busy ? 0 : w[i]));
+        const satNow = this.ahrs.saturated || this.ahrs.desatBusy;
         // il piano del downswing si misura solo dove il giroscopio non è saturo
-        if (!this.ahrs.saturated && !this.ahrs.desatBusy) { this.downAxis = addScaled(this.downAxis, wWorld, dt); this.accumCov(w, dt); }
-        if (this.liveSpeed > this.peakSpeed) { this.peakSpeed = this.liveSpeed; this.peakTwist = twist; }
+        if (!satNow) this.downAxis = addScaled(this.downAxis, wWorld, dt);
+        // l'asta vera invece usa TUTTO il downswing: senza i campioni saturi (proprio la rotazione dello
+        // swing, sempre sull'asse z per questo telefono) l'asta stimata si inclinava verso z e la rotazione
+        // persa per la saturazione finiva nella faccia (errori di ±90° sugli swing reali)
+        this.accumCov(w, dt);
+        if (this.downHist.length < 600) this.downHist.push({ t: s.t, q: this.q, sat: satNow });
+        if (this.liveSpeed > this.peakSpeed) { this.peakSpeed = this.liveSpeed; this.peakTwist = twist; if (!satNow) this.peakQ = this.q; }
         // impatto, il primo di:
         //  - l'asta ripassa dalla verticale, o θ smette di scendere;
         //  - il telefono FRENA dopo il picco: nei dati reali quasi nessuno arriva alla verticale,
@@ -304,13 +333,15 @@ export class SwingDetector {
           const speed = this.peakSpeed;
           // faccia = rotazione attorno all'asta vera rispetto all'address
           const face = this.impactFace(this.peakTwist);
+          // putt e swing non saturi: affidabilità piena; swing saturi: dall'escursione della faccia
+          const rel = this.profile.faceAtPeak && this.saturated ? faceReliabilityFromSpread(this.faceSpread) : faceReliability(this.satMs);
           const path = this.planePath();
           const downMs = s.t - this.tDown;
           const r: SwingResult = {
             speed, power: speed / this.fullSpeed, faceAngle: face, pathAngle: path, backswing: this.maxBack,
             backswingMs: this.tDown - this.tBack, downswingMs: downMs, tempo: downMs > 0 ? (this.tDown - this.tBack) / downMs : 0,
             avgSpeed: downMs > 0 ? (this.maxBack - Math.max(0, theta)) / (downMs / 1000) : 0,
-            saturated: this.saturated, saturatedMs: this.satMs, faceReliability: faceReliability(this.satMs), t: s.t,
+            saturated: this.saturated, saturatedMs: this.satMs, faceReliability: rel, t: s.t,
           };
           this.phase = 'follow';
           this.tFollow = s.t;
@@ -379,7 +410,34 @@ export class SwingDetector {
     let u = minEigenvector(this.wCov);
     const up: Vec3 = [-this.sDev[0], -this.sDev[1], -this.sDev[2]];
     if (dot(u, up) < 0) u = [-u[0], -u[1], -u[2]];
-    return qTwistAngle(qMul(qConj(this.qAddr), this.q), u);
+    const inv = qConj(this.qAddr);
+    this.faceSpread = 0;
+    if (this.profile.faceAtPeak) {
+      let lo = Infinity, hi = -Infinity;
+      for (const h of this.downHist) {
+        if (!h.sat) continue;
+        const f = qTwistAngle(qMul(inv, h.q), u);
+        lo = Math.min(lo, f); hi = Math.max(hi, f);
+      }
+      if (hi >= lo) this.faceSpread = hi - lo;
+    }
+    return qTwistAngle(qMul(inv, this.impactQ()), u);
+  }
+
+  /**
+   * Orientamento all'impatto. Swing pieno: al picco di velocità; se il giroscopio era saturo il picco vero
+   * non si vede, e si prende il centro della finestra satura (sugli swing reali: dispersione della faccia
+   * da ±16° a ±8°). Putt: all'istante del rilevamento (la mazza ripassa dal basso).
+   */
+  private impactQ(): Quat {
+    if (!this.profile.faceAtPeak) return this.q;
+    let first = -1, last = -1;
+    for (let i = 0; i < this.downHist.length; i++) if (this.downHist[i].sat) { if (first < 0) first = i; last = i; }
+    if (first < 0) return this.peakQ;
+    const tc = (this.downHist[first].t + this.downHist[last].t) / 2;
+    let best = this.downHist[first];
+    for (let i = first; i <= last; i++) if (Math.abs(this.downHist[i].t - tc) < Math.abs(best.t - tc)) best = this.downHist[i];
+    return best.q;
   }
 
   /**

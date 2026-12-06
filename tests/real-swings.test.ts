@@ -56,6 +56,22 @@ describe('swing reali registrati', () => {
     expect(det.ahrs.clipLevel).toBeLessThan(20.1);
   });
 
+  // swing saturi (giroscopio al fondo scala per 60–75 ms): con l'asta stimata su tutto il downswing e la
+  // faccia letta al centro della finestra satura, i valori restano piccoli; prima uscivano 30–100°
+  it('swing saturo, faccia stabile: misurata e affidabile', () => {
+    for (const n of ['16-31-12-impatto-d', '16-05-52-impatto-d']) {
+      const r = replay(n).out[0];
+      expect(r.saturatedMs).toBeGreaterThan(55);
+      expect(Math.abs(r.faceAngle)).toBeLessThan((10 * Math.PI) / 180);
+      expect(r.faceReliability).toBeGreaterThan(0.85);
+    }
+  });
+
+  it('swing saturo, faccia che gira veloce nella finestra satura: poco affidabile', () => {
+    const r = replay('13-55-35-impatto-5i').out[0];
+    expect(r.faceReliability).toBeLessThan(0.4);
+  });
+
   it('movimento annullato: nessun colpo', () => {
     expect(replay('13-56-17-annullato').out).toHaveLength(0);
   });

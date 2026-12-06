@@ -110,6 +110,7 @@ export class Golfer {
     this.arms = [];
   }
 
+  get renderParts() { return [this.body, this.rig, this.headSpinner] as const; }
   setColor(c: number) { this.shirt.color.setHex(c); }
 
   setPutter(p: boolean) { if (p !== this.putter) { this.putter = p; this.rebuildRig(); } }

@@ -12,6 +12,8 @@ import { encodeWsSamples, HTTP_PORT, UDP_PORT, type ClientMsg, type ServerMsg } 
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const PROD = process.argv.includes('--prod');
+const httpPort = Number(process.env.SWING_HTTP_PORT ?? HTTP_PORT);
+const udpPort = Number(process.env.SWING_UDP_PORT ?? UDP_PORT);
 const DIST = path.join(ROOT, 'game', 'dist');
 const APK = path.join(ROOT, 'dist-apk', 'swing-controller.apk');
 const RECORDINGS = path.join(ROOT, 'recordings');
@@ -26,7 +28,7 @@ function lanUrls(): string[] {
   const out: string[] = [];
   for (const [name, addrs] of Object.entries(os.networkInterfaces())) {
     if (/vEthernet|WSL|VirtualBox|VMware|NordLynx|Tailscale|ZeroTier|Loopback/i.test(name)) continue;
-    for (const a of addrs ?? []) if (a.family === 'IPv4' && !a.internal) out.push(`http://${a.address}:${HTTP_PORT}`);
+    for (const a of addrs ?? []) if (a.family === 'IPv4' && !a.internal) out.push(`http://${a.address}:${httpPort}`);
   }
   return out;
 }
@@ -87,7 +89,8 @@ function serveStatic(req: http.IncomingMessage, res: http.ServerResponse) {
 
 async function main() {
   const udp = new UdpHub();
-  await udp.start(UDP_PORT);
+  const relayPort = Number(process.env.SWING_RELAY_PORT);
+  if (!relayPort) await udp.start(udpPort);
 
   let viteMw: ((req: http.IncomingMessage, res: http.ServerResponse, next: () => void) => void) | null = null;
   const server = http.createServer((req, res) => {
@@ -114,7 +117,7 @@ async function main() {
   server.on('upgrade', (req, socket, head) => {
     if (req.url === '/ws') {
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
-    } else if (PROD) {
+    } else if (PROD && !(process.argv.includes('--desktop') && req.url === '/display')) {
       socket.destroy();
     } // in dev l'upgrade HMR lo gestisce Vite
   });
@@ -123,6 +126,15 @@ async function main() {
   const broadcastJson = (m: ServerMsg) => { const s = JSON.stringify(m); for (const ws of wss.clients) if (ws.readyState === WebSocket.OPEN) ws.send(s); };
 
   wss.on('connection', (ws, req) => {
+    if (relayPort) {
+      const relay = new WebSocket(`ws://127.0.0.1:${relayPort}/ws`);
+      relay.on('message',(data,binary)=>{if(ws.readyState===WebSocket.OPEN) ws.send(data,{binary});});
+      ws.on('message',(data,binary)=>{if(relay.readyState===WebSocket.OPEN) relay.send(data,{binary});});
+      relay.on('close',()=>ws.close());
+      relay.on('error',()=>ws.close());
+      ws.on('close',()=>relay.close());
+      return;
+    }
     (ws as any)._socket?.setNoDelay?.(true);
     console.log(`[ws] display connesso da ${req.socket.remoteAddress}`);
     send(ws, { t: 'hello', serverTime: performance.now(), lanUrls: lanUrls(), apkAvailable: fs.existsSync(APK) });
@@ -146,12 +158,16 @@ async function main() {
   });
   udp.on('change', () => broadcastJson({ t: 'controllers', list: udp.list() }));
 
-  server.listen(HTTP_PORT, '0.0.0.0', () => {
+  if (process.argv.includes('--desktop')) {
+    const { startDisplay } = await import('./display.ts');
+    startDisplay(server, path.join(process.env.LOCALAPPDATA ?? os.tmpdir(), 'SwingGolf-quality.txt'));
+  }
+  server.listen(httpPort, '0.0.0.0', () => {
     console.log('');
-    console.log(`  Swing server ${PROD ? '(prod)' : '(dev)'}  —  UDP controller :${UDP_PORT}`);
-    console.log(`  PC:   http://localhost:${HTTP_PORT}`);
+    console.log(`  Swing server ${PROD ? '(prod)' : '(dev)'}  —  UDP controller :${udpPort}`);
+    console.log(`  PC:   http://localhost:${httpPort}${process.argv.includes('--desktop') ? '/?desktop' : ''}`);
     for (const u of lanUrls()) console.log(`  TV:   ${u}        APK: ${u}/controller.apk`);
-    console.log(`  Debug sensori: http://localhost:${HTTP_PORT}/debug.html`);
+    console.log(`  Debug sensori: http://localhost:${httpPort}/debug.html`);
     console.log('');
   });
 }

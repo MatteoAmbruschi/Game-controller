@@ -7,3 +7,9 @@ android/app/build/
 android/local.properties
 *.log
 recordings/
+desktop/Binaries/
+desktop/Content/
+desktop/DerivedDataCache/
+desktop/Intermediate/
+desktop/Saved/
+desktop/dist/

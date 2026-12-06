@@ -5,6 +5,7 @@ import { World } from './golf/world.ts';
 import { Hud } from './golf/hud.ts';
 import { Sfx } from './golf/audio.ts';
 import { Game } from './golf/game.ts';
+import { mulberry32 } from './golf/noise.ts';
 import { QUALITIES, loadQualityPref, resolveQuality, saveQualityPref } from './quality.ts';
 
 const pref = loadQualityPref();
@@ -26,7 +27,7 @@ const game = (window as any).__game = new Game(hub, world, hud, sfx, pref, (q) =
   world.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, quality.pixelRatio));
   world.sun.castShadow = quality.shadows;
   world.renderer.shadowMap.enabled = quality.shadows;
-});
+}, { random: new URLSearchParams(location.search).has('seed') ? mulberry32(Number(new URLSearchParams(location.search).get('seed'))) : Math.random });
 
 // "auto": se gli fps restano bassi (es. browser della TV) scende al preset basso
 let autoAcc = 0, autoFrames = 0, downgraded = false;

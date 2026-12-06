@@ -37,6 +37,7 @@ interface Player {
 for (const c of CLUBS) if (!c.putter) c.carry = estimateCarry(c.maxSpeed, c.launch, c.spin);
 
 const fmtDeg = (d: number) => `${d >= 0 ? '+' : ''}${d.toFixed(1)}°`;
+const escapeText = (s: string) => s.replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
 
 /** descrizione del colpo (+ = sinistra): direzione di partenza e curva */
 function shotShape(startDeg: number, curveDeg: number, putter: boolean, sweet: boolean): string {
@@ -47,12 +48,23 @@ function shotShape(startDeg: number, curveDeg: number, putter: boolean, sweet: b
   return `${st} · curva a ${side(curveDeg)}`;
 }
 
+type WorldView = Pick<World, 'setBall' | 'clearBalls' | 'clearTrail' | 'pushTrail' | 'setAim' | 'loadCourse' |
+  'camAddress' | 'camFollow' | 'camLookAt' | 'camOverhead' | 'snap' | 'camRate' | 'camera'> & {
+  golfer: Pick<World['golfer'], 'pose' | 'place' | 'setPutter' | 'setColor'> & { group: {visible: boolean} };
+  courseMesh: { texCanvas: HTMLCanvasElement } | null;
+};
+export type GameHud = Pick<Hud, keyof Hud>;
+export type GameAudio = Pick<Sfx, 'ready' | 'musicOn' | 'setAmbience' | 'setMusic' | 'toggleMusic' |
+  'unlock' | 'uiStart' | 'uiMove' | 'uiClub' | 'readyTick' | 'turn' | 'holeIntro' | 'hit' | 'putt' |
+  'tree' | 'bounce' | 'holed' | 'splash' | 'outOfBounds' | 'niceShot' | 'pickedUp' | 'finale'>;
+
 export class Game {
+  private options: { origin?: string; pilot?: boolean; random?: () => number };
   state: State = 'title';
   private hub: ControllerHub;
-  private world: World;
-  private hud: Hud;
-  private sfx: Sfx;
+  private world: WorldView;
+  private hud: GameHud;
+  private sfx: GameAudio;
   private players: Player[] = [];
   private current = 0;
   private holeIdx = 0;
@@ -87,7 +99,8 @@ export class Game {
   /** il telefono va passato al giocatore di turno: rilevatore disarmato finché non preme A */
   private waitHandover = false;
 
-  constructor(hub: ControllerHub, world: World, hud: Hud, sfx: Sfx, qualityPref: QualityPref, onQualityChange: (q: QualityPref) => void) {
+  constructor(hub: ControllerHub, world: WorldView, hud: GameHud, sfx: GameAudio, qualityPref: QualityPref, onQualityChange: (q: QualityPref) => void, options: Game['options'] = {}) {
+    this.options = options;
     this.hub = hub; this.world = world; this.hud = hud; this.sfx = sfx;
     this.qualityPref = qualityPref;
     this.onQualityChange = onQualityChange;
@@ -176,9 +189,9 @@ export class Game {
     const phones = pads.length;
     const shared = phones > 0 && this.numPlayers > phones;
     const urls = this.hub.lanUrls;
-    const base = urls[0] ?? location.origin;
+    const base = urls[0] ?? this.options.origin ?? location.origin;
     const padList = pads.length
-      ? pads.map((p) => `<li style="--c:#${this.padColor(p).toString(16).padStart(6, '0')}"><i></i>${p.virtual ? 'Mouse / tastiera' : `Giocatore ${p.player + 1} — ${p.name}`}${p.info ? ` <small>${p.info.rateHz} Hz · ${p.info.rttMs.toFixed(1)} ms</small>` : ''}</li>`).join('')
+      ? pads.map((p) => `<li style="--c:#${this.padColor(p).toString(16).padStart(6, '0')}"><i></i>${p.virtual ? 'Mouse / tastiera' : `Giocatore ${p.player + 1} — ${escapeText(p.name)}`}${p.info ? ` <small>${p.info.rateHz} Hz · ${p.info.rttMs.toFixed(1)} ms</small>` : ''}</li>`).join('')
       : '<li class="dim">Nessun controller collegato</li>';
     this.hud.showOverlay(`
       <div class="title">
@@ -203,7 +216,7 @@ export class Game {
         </div>
         <div class="opts">
           <span>▲ ▼ Giocatori: <b>${this.numPlayers}</b>${shared ? ` <small>(${phones === 1 ? 'un telefono' : `${phones} telefoni`}: a turno, un tiro a testa)</small>` : ''}</span>
-          <span>◀ ▶ Buche: <b>${this.holeCount}</b></span>
+          <span>◀ ▶ Buche: <b>${this.options.pilot ? 'buca 2 (pilota)' : this.holeCount}</b></span>
           <span><b class="k">B</b> Grafica: <b>${this.qualityPref}</b></span>
           <span><b class="k">−</b> Musica: <b>${this.sfx.musicOn ? 'sì' : 'no'}</b></span>
         </div>
@@ -233,7 +246,7 @@ export class Game {
     this.sfx.setAmbience(true);
     this.hud.hideOverlay();
     this.hud.showHud(true);
-    this.holeIdx = 0;
+    this.holeIdx = this.options.pilot ? 1 : 0;
     this.startHole();
   }
 
@@ -386,7 +399,7 @@ export class Game {
     let extraFace = 0;
     if (power > 1) {
       // troppo forte: più potenza ma meno controllo
-      extraFace = (Math.random() - 0.5) * (power - 1) * 0.25;
+      extraFace = ((this.options.random ?? Math.random)() - 0.5) * (power - 1) * 0.25;
       power = Math.min(1.15, 1 + (power - 1) * 0.35);
     }
     // faccia e traiettoria: zona morta e assistenza (un telefono non è una mazza). Tarate sugli swing reali:
@@ -395,7 +408,7 @@ export class Game {
     const dead = (club.putter ? 1.5 : 3) * (Math.PI / 180);
     const assist = (x: number, k: number) => Math.sign(x) * Math.max(0, Math.abs(x) - dead) * k;
     const rel = r.faceReliability ?? 1;
-    const scatter = (Math.random() - 0.5) * (1 - rel) * 0.12;
+    const scatter = ((this.options.random ?? Math.random)() - 0.5) * (1 - rel) * 0.12;
     const face = Math.max(-0.3, Math.min(0.3, assist(r.faceAngle, club.putter ? 0.5 : 0.55) * rel + scatter + extraFace));
     const path = club.putter ? 0 : Math.max(-0.1, Math.min(0.1, assist(r.pathAngle, 0.25)));
     // leggi di volo: la partenza la decide soprattutto la faccia, la curva la differenza faccia - traiettoria
@@ -509,7 +522,7 @@ export class Game {
 
   private nextHole() {
     this.hud.hideOverlay();
-    if (this.holeIdx + 1 >= Math.min(this.holeCount, HOLES.length)) {
+    if (this.options.pilot || this.holeIdx + 1 >= Math.min(this.holeCount, HOLES.length)) {
       this.state = 'final';
       this.stateT = 0;
       this.hud.showOverlay(this.scorecardHtml(true));
@@ -523,13 +536,13 @@ export class Game {
 
   private scorecardHtml(final: boolean) {
     const n = Math.min(this.holeCount, HOLES.length);
-    const holes = HOLES.slice(0, n);
-    const head = holes.map((_, i) => `<th>${i + 1}</th>`).join('');
+    const holes = this.options.pilot ? HOLES.slice(1, 2) : HOLES.slice(0, n);
+    const head = holes.map((_, i) => `<th>${this.options.pilot ? 2 : i + 1}</th>`).join('');
     const pars = holes.map((h) => `<td>${h.par}</td>`).join('');
     const parTot = holes.reduce((a, h) => a + h.par, 0);
     const rows = this.players.map((p) => {
       const cells = holes.map((h, i) => {
-        const s = p.scores[i];
+        const s = p.scores[this.options.pilot ? 1 : i];
         const cls = s === undefined ? '' : s < h.par ? 'under' : s > h.par ? 'over' : 'par';
         return `<td class="${cls}">${s ?? ''}</td>`;
       }).join('');
@@ -713,7 +726,7 @@ export class Game {
     const c = this.course!, p = this.cur();
     if (!p) return;
     const lie = c.surfaceAt(p.ball.x, p.ball.z);
-    this.hud.hole(this.holeIdx + 1, Math.min(this.holeCount, HOLES.length), c.def.par, c.def.length, p.strokes, c.distToPin(p.ball.x, p.ball.z), `${p.name} · ${SURFACE_NAMES[lie]}`);
+    this.hud.hole(this.holeIdx + 1, this.options.pilot ? 1 : Math.min(this.holeCount, HOLES.length), c.def.par, c.def.length, p.strokes, c.distToPin(p.ball.x, p.ball.z), `${p.name} · ${SURFACE_NAMES[lie]}`);
     const club = this.club();
     const carry = club.putter ? 'potenza 100% ≈ 28 m' : `volo ≈ ${Math.round(club.carry ?? 0)} m`;
     const pinYaw = Math.atan2(c.pin.x - p.ball.x, -(c.pin.z - p.ball.z));
@@ -722,7 +735,7 @@ export class Game {
     this.hud.club(club.name, carry, aimDeg);
     this.hud.players(this.players.map((pl, i) => {
       const tot = pl.scores.reduce((a, b) => a + (b ?? 0), 0);
-      const par = HOLES.slice(0, pl.scores.length).reduce((a, h) => a + h.par, 0);
+      const par = pl.scores.reduce((sum, _, i) => sum + HOLES[i].par, 0);
       return { name: pl.name, color: pl.color, total: tot, toPar: tot - par, active: i === this.current, holed: pl.holed, strokes: pl.strokes };
     }));
   }

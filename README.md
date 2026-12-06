@@ -74,9 +74,12 @@ non satura mai) × 1,4, il rapporto picco/media misurato sugli swing non saturi.
   prudente (al massimo +25%). Verificato confrontando l'inclinazione finale con l'accelerometro: negli swing reali
   il picco supera di poco il fondo scala.
 - **Faccia**: rotazione attorno all'asta *vera*, cioè la direzione perpendicolare a tutte le rotazioni dello swing
-  (autovettore minimo di Σ ωωᵀ), non all'asta ipotizzata dall'impugnatura (che sui dati reali sbagliava di 20–90°).
-  Se il tratto più veloce resta a lungo al fondo scala, la faccia è meno affidabile: nel gioco conta meno e si
-  aggiunge un po' di dispersione (come nel golf: swing troppo forzato = meno controllo).
+  (autovettore minimo di Σ ωωᵀ su backswing e downswing, campioni saturi compresi), non all'asta ipotizzata
+  dall'impugnatura (che sui dati reali sbagliava di 20–90°). Nello swing pieno la faccia si legge all'istante
+  dell'impatto (picco di velocità, o centro della finestra satura), non al rilevamento ~30 ms dopo, quando il polso
+  ha già ruotato; nel putt al rilevamento (la mazza ripassa dal basso). Sugli swing saturi reali la dispersione della
+  faccia è scesa da ±16° a ±8°. L'affidabilità viene da quanto gira la faccia dentro la finestra satura (l'istante
+  esatto lì non si conosce): se è poco affidabile nel gioco conta meno e si aggiunge un po' di dispersione.
 - **Grafica fluida**: il golfista usa il [filtro 1€](https://gery.casiez.net/1euro/) (libreria `1eurofilter`, BSD-3).
   È fermo all'address e senza ritardo percepibile durante lo swing. Il rilevamento usa i dati grezzi.
 - **Vibrazioni** (app ≥ 1.2): effetti diversi per pronto, tocca a te, impatto (più forte con la potenza),
@@ -100,6 +103,42 @@ Senza telefono: tieni premuto il mouse, trascina in giù (backswing) e poi in su
 - `node scripts/e2e.mjs <cartella> [secondi] [url]`: partita automatica in Chrome headless con screenshot.
 - Grafica: sul titolo con ▲▼ (`auto`/`low`/`medium`/`high`), oppure `?q=low` nell'URL.
   `auto` scende a `low` se gli fps restano sotto 40.
+
+## Versione PC/TV (Windows, Unreal Engine 5)
+La partita (rilevamento dello swing, fisica a 240 Hz, turni, punteggi) gira nel **servizio locale** Node
+(`server/src/index.ts --desktop`, logica in `server/src/display.ts`). È lo stesso codice TypeScript del gioco web, quindi
+uno swing registrato dà lo stesso esito nelle due versioni. Il servizio manda 60 volte al secondo, sul WebSocket locale
+`/display`, la posizione della telecamera, della palla e dei pezzi del golfista, la linea di mira e i suoni/HUD da
+eseguire (`shared/display.ts`). Il client grafico interpola fra i frame.
+
+- `npm run desktop` avvia servizio e client grafico con un solo comando (`npm run desktop:pilot` = solo buca 2, la pilota).
+  Nel pacchetto Unreal avvia il client nativo (`Windows/SwingGolf/Binaries/Win64/SwingGolf.exe`; `Windows/SwingGolf.exe`
+  è solo un avviatore). Altrimenti, per esempio dai sorgenti, apre l'**anteprima** three.js in una finestra di Chrome/Edge,
+  che usa gli stessi asset. Il telefono si collega come sempre.
+- **Campo**: `npm run desktop:assets` ricava dalle definizioni delle buche (`game/src/golf/holes.ts`) terreno, superfici,
+  acqua, bandiera, alberi e golfista in glTF (`game/dist/course/`). Sono gli stessi vertici della fisica, quindi la sponda
+  visibile coincide con il limite dell'acqua e la pendenza del green è quella del putt. Texture e cielo: Poly Haven CC0
+  (`desktop/CREDITS.md`).
+- **Grafica**: sul titolo, "Opzioni grafiche" offre i preset Automatico/Basso/Medio/Alto e, per ciascuno, risoluzione
+  interna, ombre, riflessi e densità della vegetazione decorativa, con "Ripristina preset". Le preferenze restano salvate.
+  Automatico parte dai valori di Alto e, se per 3 s gli fps restano sotto 55, scende a quelli di Medio e poi di Basso.
+  La qualità non cambia l'esito dei colpi (verificato in `tests/desktop.test.ts`).
+- **Prestazioni misurate** (buca pilota, 1920×1080 in finestra, AMD RX 6700 XT, swing, volo sopra il lago e atterraggio):
+  Basso ~185 fps (5,4 ms, GPU 4,4 ms), Medio ~143 fps (7,0 ms, GPU 6,1 ms), Alto ~125 fps (8,0 ms, GPU 7,3 ms).
+  Nessuno scatto durante il gioco; un solo picco di ~110 ms alla prima comparsa della scena.
+- **Client Unreal** (`desktop/`, UE 5.8): `GolfMode.cpp` disegna la scena dai frame del servizio. L'HUD e i menu sono la
+  pagina web sovrapposta in trasparenza. `desktop/build_content.py` importa gli asset glTF e crea il livello. Requisiti:
+  Unreal Engine 5.8 (Epic Games Launcher), Visual Studio 2026 con "Sviluppo di giochi con C++" e il singolo componente
+  "MSVC Build Tools v14.50" + ATL (UE 5.8 preferisce la 14.50: con le versioni successive la libreria `hash_map` manca).
+  Il progetto usa Shader Model 5, quindi niente Nanite (con SM5 Unreal disegnerebbe una versione molto semplificata del
+  terreno). I materiali degli alberi sono del progetto perché le mesh istanziate richiedono un flag apposito.
+- **Opzioni di test** del client e del servizio (variabili d'ambiente): `SWING_AUTOSTART=<ms>` avvia la partita,
+  `SWING_AUTOSWING=<rad/s>` gioca swing sintetici, `SWING_QUALITY=low|medium|high|auto` forza un preset senza salvarlo,
+  `SWING_SHOTS=12,20` salva schermate in `Saved/Shots` e poi chiude il gioco, `SWING_CAMERA=x,y,z,lx,ly,lz` fissa la
+  telecamera, `SWING_NO_OVERLAY=1` toglie l'HUD web. Il log `LogGolf: perf` riporta fps e tempi ogni 2 s.
+- **Pacchetto**: `npm run desktop:package` compila il client Unreal e crea `desktop/dist/SwingGolf-Unreal-….zip`.
+  Usa `-EngineRoot <cartella UE_5.8>` (o la variabile `UE_ROOT`) se l'engine non è nel registro. `pwsh scripts/package-desktop.ps1 -Preview` crea
+  invece il pacchetto con l'anteprima, senza Unreal. Nel pacchetto: `Gioca.cmd` e `Buca pilota.cmd` (Node incluso).
 
 ## Latenza: cosa conta
 - Telefono e PC sulla stessa rete, possibilmente a 5 GHz. Se il PC può, collegalo via cavo al router.
@@ -126,6 +165,7 @@ android/     app controller (Kotlin, nessuna libreria esterna)
 server/      server Node (UDP + HTTP + WebSocket), TypeScript eseguito nativamente da Node ≥ 23
 shared/      protocollo condiviso (vedi protocol/PROTOCOL.md)
 game/        gioco (Vite + three.js): input/ (swing), net/ (controller), golf/ (percorso, fisica, scena)
+desktop/     client Unreal Engine 5 per PC/TV (C++, configurazione, import asset, Art/ con texture CC0)
 tests/       vitest
-scripts/     setup Android, build APK, firewall, simulatore, e2e
+scripts/     setup Android, build APK, firewall, simulatore, e2e, asset e pacchetto desktop
 ```

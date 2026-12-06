@@ -18,7 +18,7 @@ const deg = 180 / Math.PI;
 const fmt = (r: SwingResult) =>
   `ω ${r.speed.toFixed(1)} · media ${(r.avgSpeed ?? r.backswing / (r.downswingMs / 1000)).toFixed(1)} rad/s · ${(r.power * 100).toFixed(0)}% · ` +
   `faccia ${(r.faceAngle * deg).toFixed(1)}° · traiett. ${((r.pathAngle ?? 0) * deg).toFixed(1)}° · ` +
-  `back ${(r.backswing * deg).toFixed(0)}° ${r.backswingMs.toFixed(0)}/${r.downswingMs.toFixed(0)} ms${r.saturated ? " · SATURO" : ""}`;
+  `back ${(r.backswing * deg).toFixed(0)}° ${r.backswingMs.toFixed(0)}/${r.downswingMs.toFixed(0)} ms${r.saturated ? ` · SATURO ${(r.saturatedMs ?? 0).toFixed(0)} ms, affid. faccia ${((r.faceReliability ?? 1) * 100).toFixed(0)}%` : ""}`;
 const summary: string[] = [];
 
 for (const f of files) {
