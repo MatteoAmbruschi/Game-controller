@@ -6,6 +6,7 @@ import { Course, S_WATER } from '../game/src/golf/course.ts';
 import { HOLES } from '../game/src/golf/holes.ts';
 import { fbm } from '../game/src/golf/noise.ts';
 import { Golfer } from '../game/src/golf/golfer.ts';
+import { HOLE_R } from '../game/src/golf/physics.ts';
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const dest = path.join(root,'game/dist/course');
@@ -53,6 +54,12 @@ const surfaceMaterials=colors.map((color,id)=>{
   if(id!==7) pbr.metallicRoughnessTexture={index:tex+2};
   return m;
 });
+// Unreal swaps the imported terrain materials for M_Terrain (desktop/build_content.py): same colour and textures,
+// plus slope colouring (yellow, then orange as the ground gets steeper) and on the green a 1 m grid with dashes
+// that flow downhill, faster where it is steeper. Water (7) keeps the imported material.
+const surfaceSpecs=colors.map((color,id)=>id===7?null:{color,sand:id===6,normal:id===5?.12:.65,rough:.95,
+  tint:id===6||id===8?0:1,grid:id===5?1:0,lo:.03,hi:.10,speed:60});
+fs.writeFileSync(path.join(dest,'surfaces.json'),JSON.stringify(surfaceSpecs));
 const geometry=()=>({pos:[],normal:[],uv:[],color:[],index:[]});
 function bakeCourse(def,index){
   const c=new Course(def,index), name='Hole'+(index+1);
@@ -109,17 +116,21 @@ function bakeCourse(def,index){
   }
   const pinY=c.height(c.pin.x,c.pin.z);
   const materials=[...surfaceMaterials];
-  function prop(geo,rgb){
+  // Named by role: the Unreal importer reuses an existing material of the same name, so a numbered name that
+  // moves to another prop would keep the old colour.
+  function prop(geo,rgb,role){
     parts.push({pos:geo.attributes.position.array,normal:geo.attributes.normal.array,uv:[],index:geo.index.array});
-    materials.push({name:'Prop'+parts.length,doubleSided:true,pbrMetallicRoughness:{baseColorFactor:[...rgb,1],roughnessFactor:.65,metallicFactor:0}});
+    materials.push({name:role,doubleSided:true,pbrMetallicRoughness:{baseColorFactor:[...rgb,1],roughnessFactor:.65,metallicFactor:0}});
   }
-  prop(new T.CylinderGeometry(.012,.012,2.4,10).translate(c.pin.x,pinY+1.2,c.pin.z),[.9,.9,.88]);
+  prop(new T.CylinderGeometry(.012,.012,2.4,10).translate(c.pin.x,pinY+1.2,c.pin.z),[.9,.9,.88],'Pin');
   const flag=new T.PlaneGeometry(.76,.44,12,2).translate(.38,0,0);
   const points=flag.attributes.position;
   for(let i=0;i<points.count;i++) points.setZ(i,.14*points.getX(i)*Math.sin(points.getX(i)*11));
-  flag.computeVertexNormals();prop(flag.translate(c.pin.x,pinY+2.17,c.pin.z),[.8,.028,.018]);
-  prop(new T.CircleGeometry(.054,24).rotateX(-Math.PI/2).translate(c.pin.x,pinY+.006,c.pin.z),[.014,.016,.012]);
-  for(const x of [-3,3]) prop(new T.SphereGeometry(.12,12,8).translate(x,c.height(x,1)+.08,1),[.58,.04,.025]);
+  flag.computeVertexNormals();prop(flag.translate(c.pin.x,pinY+2.17,c.pin.z),[.8,.028,.018],'Flag');
+  prop(new T.CircleGeometry(HOLE_R,40).rotateX(-Math.PI/2).translate(c.pin.x,pinY+.012,c.pin.z),[.014,.016,.012],'Cup');
+  // White rim: makes the cup readable against the green from the tee camera.
+  prop(new T.RingGeometry(HOLE_R,HOLE_R+.07,40).rotateX(-Math.PI/2).translate(c.pin.x,pinY+.012,c.pin.z),[.9,.9,.86],'CupRim');
+  for(const x of [-3,3]) prop(new T.SphereGeometry(.12,12,8).translate(x,c.height(x,1)+.08,1),[.58,.04,.025],'TeeMarker'+(x>0?'R':'L'));
   writeMesh(name,parts,materials,images);
   // Extra trees sit beyond the collision boundary. Only these follow the density setting.
   const decor=c.trees.filter((_,i)=>i%2===0).map(t=>{

@@ -15,7 +15,7 @@ export interface DisplayFrame {
   movingBall: number;
   parts: { position: Point; rotation: number[] }[];
 }
-export const hudMethods = ['hole','club','setWind','players','swingGauge','setShotPower','hideGauge','netStats','setHint','showBanner','hideBanner','showPower','showHud','showOverlay','hideOverlay','minimap'] as const satisfies readonly (keyof GameHud)[];
+export const hudMethods = ['hole','club','setWind','players','swingGauge','setShotPower','hideGauge','netStats','setHint','showBanner','hideBanner','showPower','showHud','showOverlay','hideOverlay','minimap','handover','hideHandover'] as const satisfies readonly (keyof GameHud)[];
 export const audioMethods = ['hit','putt','bounce','tree','uiMove','uiClub','uiStart','readyTick','turn','holeIntro','holed','niceShot','splash','outOfBounds','pickedUp','finale','setMusic','setAmbience','unlock'] as const satisfies readonly (keyof GameAudio)[];
 export interface Cue { channel: 'hud' | 'audio'; method: string; args: unknown[] }
 export interface DisplayMessage { frame: DisplayFrame; cues: Cue[]; musicOn: boolean }

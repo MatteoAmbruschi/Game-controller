@@ -14,6 +14,7 @@ export class Hud {
   private banner = $('#banner');
   private power = $('#power');
   private overlay = $('#overlay');
+  private handoverBox = $('#handover');
   private map = $<HTMLCanvasElement>('#minimap');
   private wind = $<HTMLCanvasElement>('#wind');
   private net = $('#hud-net');
@@ -120,6 +121,16 @@ export class Hud {
     if (ms > 0) this.bannerTimer = window.setTimeout(() => this.banner.classList.remove('show'), ms);
   }
   hideBanner() { this.banner.classList.remove('show'); }
+
+  /** Cambio giocatore sullo stesso telefono: resta a tutto schermo finché non si preme A. */
+  handover(name: string, color: number) {
+    const c = '#' + color.toString(16).padStart(6, '0');
+    this.handoverBox.style.setProperty('--c', c);
+    this.handoverBox.innerHTML = `<div class="box"><div class="who">Tocca a ${name}</div>
+      <div class="pass">Passa il telefono a ${name}</div><div class="btn"><b>A</b>Premi A per giocare</div></div>`;
+    this.handoverBox.classList.add('show');
+  }
+  hideHandover() { this.handoverBox.classList.remove('show'); }
 
   showPower(power: number, shape: string, speedKmh: number, extra = '') {
     const pct = Math.round(power * 100);

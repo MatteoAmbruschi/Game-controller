@@ -123,6 +123,11 @@ eseguire (`shared/display.ts`). Il client grafico interpola fra i frame.
   acqua, bandiera, alberi e golfista in glTF (`game/dist/course/`). Sono gli stessi vertici della fisica, quindi la sponda
   visibile coincide con il limite dell'acqua e la pendenza del green è quella del putt. Texture e cielo: Poly Haven CC0
   (`desktop/CREDITS.md`).
+- **Leggere il campo**: il terreno vira al giallo dove la pendenza supera ~3% e all'arancio oltre ~10%. Sul green una
+  griglia da 1 m e trattini che scorrono verso valle (più veloci dove è più ripido) mostrano da che parte scende il putt;
+  l'HUD indica salita/discesa e caduta laterale sotto la palla. Palla e buca sono disegnate più grandi del vero (buca
+  di 10 cm di raggio anche nella fisica); in multiplayer ogni palla ha il colore del giocatore e il cambio di turno
+  sullo stesso telefono resta a tutto schermo finché non si preme A. Il materiale è `M_Terrain` in `build_content.py`.
 - **Grafica**: sul titolo, "Opzioni grafiche" offre i preset Automatico/Basso/Medio/Alto e, per ciascuno, risoluzione
   interna, ombre, riflessi e densità della vegetazione decorativa, con "Ripristina preset". Le preferenze restano salvate.
   Automatico parte dai valori di Alto e, se per 3 s gli fps restano sotto 55, scende a quelli di Medio e poi di Basso.
@@ -136,7 +141,8 @@ eseguire (`shared/display.ts`). Il client grafico interpola fra i frame.
   "MSVC Build Tools v14.50" + ATL (UE 5.8 preferisce la 14.50: con le versioni successive la libreria `hash_map` manca).
   Il progetto usa Shader Model 5, quindi niente Nanite (con SM5 Unreal disegnerebbe una versione molto semplificata del
   terreno). I materiali degli alberi sono del progetto perché le mesh istanziate richiedono un flag apposito.
-- **Opzioni di test** del client e del servizio (variabili d'ambiente): `SWING_AUTOSTART=<ms>` avvia la partita,
+- **Opzioni di test** del client e del servizio (variabili d'ambiente): `SWING_AUTOSTART=<ms>` avvia la partita
+  (con `SWING_PLAYERS=n` giocatori sulla tastiera),
   `SWING_AUTOSWING=<rad/s>` gioca swing sintetici, `SWING_QUALITY=low|medium|high|auto` forza un preset senza salvarlo,
   `SWING_SHOTS=12,20` salva schermate in `Saved/Shots` e poi chiude il gioco, `SWING_CAMERA=x,y,z,lx,ly,lz` fissa la
   telecamera, `SWING_NO_OVERLAY=1` toglie l'HUD web. Il log `LogGolf: perf` riporta fps e tempi ogni 2 s.

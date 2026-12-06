@@ -8,6 +8,7 @@ class UInstancedStaticMeshComponent;
 class IWebSocket;
 class SWebBrowser;
 class FJsonObject;
+class UMaterialInstanceDynamic;
 
 UCLASS()
 class AGolfMode : public AGameModeBase
@@ -48,6 +49,7 @@ private:
     UPROPERTY() TObjectPtr<ACameraActor> Camera;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Terrain;
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Balls;
+    UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> BallLooks;
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Limbs;
     UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> Forest;
     UPROPERTY() TMap<FString,TObjectPtr<UStaticMesh>> Assets;

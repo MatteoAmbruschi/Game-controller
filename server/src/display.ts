@@ -5,7 +5,7 @@ import { ControllerHub, KEYBOARD_PLAYER } from '../../game/src/net/controller.ts
 import { Game, type GameAudio, type GameHud } from '../../game/src/golf/game.ts';
 import { mulberry32 } from '../../game/src/golf/noise.ts';
 import type { QualityPref } from '../../game/src/quality.ts';
-import { BTN_A, HTTP_PORT, type Sample } from '../../shared/protocol.ts';
+import { BTN_A, BTN_UP, HTTP_PORT, type Sample } from '../../shared/protocol.ts';
 import { audioMethods, hudMethods, type Cue } from '../../shared/display.ts';
 import { DisplayWorld } from './display-world.ts';
 import { synthSwing } from '../../game/src/input/synth.ts';
@@ -22,7 +22,7 @@ export class DisplayCues {
   musicOn = true;
   private emit(channel: Cue['channel'], method: string, args: unknown[]) {
     const cue = {channel, method, args};
-    const opposite: Record<string,string> = {showOverlay:'hideOverlay',hideOverlay:'showOverlay',swingGauge:'hideGauge',hideGauge:'swingGauge'};
+    const opposite: Record<string,string> = {showOverlay:'hideOverlay',hideOverlay:'showOverlay',swingGauge:'hideGauge',hideGauge:'swingGauge',handover:'hideHandover',hideHandover:'handover'};
     if (opposite[method]) this.persistent.delete(opposite[method]);
     if ((channel === 'hud' && !['showPower','showBanner','hideBanner'].includes(method)) || ['setMusic','setAmbience'].includes(method)) {
       this.persistent.set(method,cue);
@@ -70,7 +70,12 @@ export function startDisplay(server: Server, preferences: string) {
   game.recorder.enabled = !process.argv.includes('--no-record');
   hub.connect(`ws://127.0.0.1:${port}/ws`);
   // Test hook: start the match without a key press (automatic screenshot runs of the native client).
-  if (process.env.SWING_AUTOSTART) setTimeout(() => { hub.ingest(KEYBOARD_PLAYER, BTN_A, [], true); hub.ingest(KEYBOARD_PLAYER, 0, [], true); }, Number(process.env.SWING_AUTOSTART));
+  // SWING_PLAYERS=n first raises the player count (all on the keyboard pad: turns need the A handover).
+  const press = (bit: number) => { hub.ingest(KEYBOARD_PLAYER, bit, [], true); hub.ingest(KEYBOARD_PLAYER, 0, [], true); };
+  if (process.env.SWING_AUTOSTART) setTimeout(() => {
+    for (let k = 1; k < Number(process.env.SWING_PLAYERS ?? 1); k++) press(BTN_UP);
+    press(BTN_A);
+  }, Number(process.env.SWING_AUTOSTART));
   // Test hook, like ?autoswing in the web game: SWING_AUTOSWING=<peak rad/s> plays synthetic swings in real time.
   if (process.env.SWING_AUTOSWING) {
     const peak = Number(process.env.SWING_AUTOSWING) || 16;

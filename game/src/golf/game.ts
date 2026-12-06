@@ -136,7 +136,7 @@ export class Game {
     const mine = () => this.state === 'aim' && this.activePadId() === padId;
     d.events = {
       ready: () => {
-        if (!mine()) return;
+        if (!mine() || this.waitHandover) return;
         this.hud.setHint('PRONTO — fai lo swing!');
         this.hub.text(padId, 'PRONTO: fai lo swing!');
         this.hub.fx(padId, FX_TICK, 0.6);
@@ -192,6 +192,7 @@ export class Game {
     this.state = 'title';
     this.world.golfer.group.visible = false;
     this.hud.showHud(false);
+    this.hud.hideHandover();
     const pads = this.hub.connectedPads();
     // un nuovo telefono collegato aggiunge un giocatore; meno giocatori dei telefoni non ha senso
     if (pads.length > this.lastPadCount) this.numPlayers = Math.min(MAX_PLAYERS, Math.max(this.numPlayers, pads.length));
@@ -252,6 +253,7 @@ export class Game {
     });
     this.lastUser.clear();
     this.waitHandover = false;
+    this.hud.hideHandover();
     this.sfx.unlock();
     this.sfx.uiStart();
     this.sfx.setMusic('course');
@@ -280,6 +282,7 @@ export class Game {
     this.current = 0;
     this.firstTurn = true;
     this.waitHandover = false;
+    this.hud.hideHandover();
     this.sfx.holeIntro(this.holeIdx + 1);
     this.world.golfer.group.visible = false;
     this.updateHud();
@@ -352,7 +355,8 @@ export class Game {
     this.readyHint();
     for (const o of this.players) if (o !== p && o.padId !== p.padId) this.hub.text(o.padId, `Tocca a ${p.name}`);
     this.hub.fx(p.padId, FX_TURN, 0.7);
-    if (this.waitHandover) this.hud.showBanner(`<div class="hole" style="color:#${p.color.toString(16).padStart(6, '0')}">Tocca a ${p.name}</div><div>Passa il telefono · premi A</div>`, 2600);
+    if (this.waitHandover) this.hud.handover(p.name, p.color);
+    else this.hud.hideHandover();
     this.updateBalls();
     this.updateHud();
   }
@@ -371,7 +375,7 @@ export class Game {
     this.lastUser.set(this.cur().padId, this.cur());
     this.det.arm(true);
     this.sfx.uiMove();
-    this.hud.hideBanner();
+    this.hud.hideHandover();
     this.readyHint();
   }
 
@@ -666,7 +670,9 @@ export class Game {
           this.updateHud();
         } else this.aimHeld = 0;
         this.poseGolfer();
-        this.hud.swingGauge(this.det, this.club().putter ? PUTT_SWING : FULL_SWING);
+        // in attesa del passaggio di mano lo swing non conta: niente indicatore "pronto"
+        if (this.waitHandover) this.hud.hideGauge();
+        else this.hud.swingGauge(this.det, this.club().putter ? PUTT_SWING : FULL_SWING);
         this.updateAimVisual();
         break;
       }
@@ -734,11 +740,25 @@ export class Game {
     this.hud.minimap(c, null, this.ballsForMap(), null);
   }
 
+  /** Pendenza sotto la palla rispetto alla mira: salita/discesa e verso dove scende di lato. */
+  private slopeText(x: number, z: number) {
+    const c = this.course!, e = 1;
+    const gx = (c.height(x + e, z) - c.height(x - e, z)) / (2 * e), gz = (c.height(x, z + e) - c.height(x, z - e)) / (2 * e);
+    const along = gx * Math.sin(this.aimYaw) - gz * Math.cos(this.aimYaw);
+    const side = gx * Math.cos(this.aimYaw) + gz * Math.sin(this.aimYaw);
+    const pct = (v: number) => `${Math.abs(v * 100).toFixed(1)}%`;
+    if (Math.hypot(along, side) < 0.004) return 'Pendenza: in piano';
+    const parts = [];
+    if (Math.abs(along) >= 0.004) parts.push(`${along > 0 ? '▲ salita' : '▼ discesa'} ${pct(along)}`);
+    if (Math.abs(side) >= 0.004) parts.push(`${side > 0 ? '◀ scende a sinistra' : 'scende a destra ▶'} ${pct(side)}`);
+    return `Pendenza: ${parts.join(' · ')}`;
+  }
+
   private updateHud() {
     const c = this.course!, p = this.cur();
     if (!p) return;
     const lie = c.surfaceAt(p.ball.x, p.ball.z);
-    this.hud.hole(this.holeIdx + 1, this.options.pilot ? 1 : Math.min(this.holeCount, HOLES.length), c.def.par, c.def.length, p.strokes, c.distToPin(p.ball.x, p.ball.z), `${p.name} · ${SURFACE_NAMES[lie]}`);
+    this.hud.hole(this.holeIdx + 1, this.options.pilot ? 1 : Math.min(this.holeCount, HOLES.length), c.def.par, c.def.length, p.strokes, c.distToPin(p.ball.x, p.ball.z), `${p.name} · ${SURFACE_NAMES[lie]}<br>${this.slopeText(p.ball.x, p.ball.z)}`);
     const club = this.club();
     const carry = club.putter ? 'potenza 100% ≈ 28 m' : `volo ≈ ${Math.round(club.carry ?? 0)} m`;
     const pinYaw = Math.atan2(c.pin.x - p.ball.x, -(c.pin.z - p.ball.z));

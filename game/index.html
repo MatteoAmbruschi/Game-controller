@@ -44,6 +44,15 @@
   #banner .hole { font-size: 64px; font-weight: 800; letter-spacing: 2px; }
   #banner .res { font-size: 52px; font-weight: 800; }
   #banner small { display: block; font-size: 24px; font-weight: 500; opacity: .85; }
+  #handover { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; opacity: 0; transition: opacity .3s;
+    background: radial-gradient(ellipse at center, rgba(5,12,8,.25), rgba(5,12,8,.7)); }
+  #handover.show { opacity: 1; }
+  #handover .box { text-align: center; background: rgba(10,20,14,.82); border: 6px solid var(--c); border-radius: 28px; padding: 34px 70px 40px; box-shadow: 0 0 60px var(--c); }
+  #handover .who { font-size: 76px; font-weight: 900; color: var(--c); letter-spacing: 2px; text-shadow: 0 4px 18px rgba(0,0,0,.7); }
+  #handover .pass { font-size: 32px; margin: 6px 0 26px; opacity: .9; }
+  #handover .btn { display: inline-flex; align-items: center; gap: 22px; font-size: 44px; font-weight: 800; animation: pulse-big 1.2s ease-in-out infinite; }
+  #handover .btn b { width: 104px; height: 104px; line-height: 104px; border-radius: 50%; background: #8be36b; color: #10220f; font-size: 64px; box-shadow: 0 0 0 8px rgba(139,227,107,.35), 0 0 40px #8be36b; }
+  @keyframes pulse-big { 50% { transform: scale(1.08); } }
   #power { position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%); width: 420px; opacity: 0; transition: opacity .3s; pointer-events: none; font-size: 18px; }
   #power.show { opacity: 1; }
   #power .bar { height: 16px; background: rgba(255,255,255,.2); border-radius: 8px; overflow: hidden; }
@@ -99,6 +108,7 @@
 <div id="gauge-box"><canvas id="gauge" width="240" height="150"></canvas><div id="gauge-label"></div></div>
 <div id="hud-net" class="hud"></div>
 <div id="banner"></div>
+<div id="handover"></div>
 <div id="power"></div>
 <div id="overlay"></div>
 <div id="fps"></div>

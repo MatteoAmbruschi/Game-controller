@@ -1,5 +1,6 @@
 """Run with UnrealEditor-Cmd -ExecutePythonScript after desktop:build."""
 import json
+import re
 from pathlib import Path
 import shutil
 import unreal as ue
@@ -111,6 +112,142 @@ tree_instance("CanopyVista", 0, foliage)
 canopy = library.load_asset(manifest["Canopy"])
 for slot, sm in enumerate(canopy.static_materials):
     tree_instance("Canopy", slot, foliage if "leaves" in str(sm.material_slot_name) else bark)
+
+# Terrain: one material for every surface, so the course shows its slopes. The surface colour and textures
+# come from the glTF (surfaces.json); the shader tints by steepness and draws the green grid with flowing dashes.
+TERRAIN_HLSL = """
+float3 c = Base.rgb * Col.rgb * VC.rgb;
+float3 n = normalize(N);
+float2 g = -n.xy / max(n.z, 0.2);
+float s = length(g);
+float l = dot(c, float3(0.3, 0.59, 0.11));
+c = lerp(c, l * float3(2.3, 2.0, 0.5), smoothstep(Lo, Hi, s) * Tint * 0.65);
+c = lerp(c, l * float3(2.6, 1.15, 0.45), smoothstep(Hi, Hi * 2.0, s) * Tint * 0.75);
+if (Grid > 0.0)
+{
+    float2 m = P.xy / 100.0;
+    float fade = Grid * (1.0 - smoothstep(2000.0, 5000.0, Depth));
+    float2 q = abs(frac(m) - 0.5);
+    c = lerp(c, c * 1.7 + 0.02, smoothstep(0.46, 0.49, max(q.x, q.y)) * 0.5 * fade);
+    if (s > 0.002)
+    {
+        float2 d = -g / s;
+        float a = dot(m, d) - T * s * Speed;
+        float b = dot(m, float2(-d.y, d.x));
+        float2 r = float2(frac(a) - 0.5, frac(b) - 0.5) * float2(0.75, 1.7);
+        float dash = 1.0 - smoothstep(0.07, 0.11, length(r));
+        c = lerp(c, float3(1.0, 0.96, 0.7) * max(l * 2.5, 0.3), dash * 0.8 * fade);
+    }
+}
+return c;
+"""
+
+
+def node(mat, cls, x, y, **props):
+    expr = mel.create_material_expression(mat, cls, x, y)
+    for key, value in props.items():
+        expr.set_editor_property(key, value)
+    return expr
+
+
+def custom(mat, code, output, inputs, y):
+    expr = node(mat, ue.MaterialExpressionCustom, -300, y, code=code, output_type=output)
+    pins = []
+    for name in inputs:
+        pin = ue.CustomInput()
+        pin.set_editor_property("input_name", name)
+        pins.append(pin)
+    expr.set_editor_property("inputs", pins)
+    for i, (name, source) in enumerate(inputs.items()):
+        source_expr, pin = source if isinstance(source, tuple) else (source, "")
+        mel.connect_material_expressions(source_expr, pin, expr, name)
+    return expr
+
+
+def fresh_material(name):
+    path = "/Game/Materials/" + name
+    if library.does_asset_exist(path):
+        library.delete_asset(path)
+    return tools.create_asset(name, "/Game/Materials", ue.Material, ue.MaterialFactoryNew())
+
+
+def scalar(mat, name, value, y):
+    return node(mat, ue.MaterialExpressionScalarParameter, -900, y, parameter_name=name, default_value=value)
+
+
+terrain = fresh_material("M_Terrain")
+tex = node(terrain, ue.MaterialExpressionTextureSampleParameter2D, -900, -400, parameter_name="Tex")
+tint_color = node(terrain, ue.MaterialExpressionVectorParameter, -900, -150, parameter_name="Color",
+                  default_value=ue.LinearColor(1, 1, 1, 1))
+color = custom(terrain, TERRAIN_HLSL, ue.CustomMaterialOutputType.CMOT_FLOAT3, {
+    "Base": (tex, "RGB"),
+    "Col": tint_color,
+    "VC": node(terrain, ue.MaterialExpressionVertexColor, -900, 0),
+    "N": node(terrain, ue.MaterialExpressionVertexNormalWS, -900, 100),
+    "P": node(terrain, ue.MaterialExpressionLocalPosition, -900, 200),
+    "Depth": node(terrain, ue.MaterialExpressionPixelDepth, -900, 300),
+    "T": node(terrain, ue.MaterialExpressionTime, -900, 400),
+    "Lo": scalar(terrain, "Lo", 0.03, 500),
+    "Hi": scalar(terrain, "Hi", 0.10, 600),
+    "Tint": scalar(terrain, "Tint", 1.0, 700),
+    "Grid": scalar(terrain, "Grid", 0.0, 800),
+    "Speed": scalar(terrain, "Speed", 60.0, 900),
+}, 0)
+mel.connect_material_property(color, "", ue.MaterialProperty.MP_BASE_COLOR)
+normal_tex = node(terrain, ue.MaterialExpressionTextureSampleParameter2D, -900, 1000, parameter_name="Normal",
+                  sampler_type=ue.MaterialSamplerType.SAMPLERTYPE_NORMAL,
+                  texture=library.load_asset("/Engine/EngineMaterials/DefaultNormal"))
+normal = custom(terrain, "return normalize(lerp(float3(0, 0, 1), Nt.rgb, S));", ue.CustomMaterialOutputType.CMOT_FLOAT3,
+                {"Nt": (normal_tex, "RGB"), "S": scalar(terrain, "NormalStrength", 0.65, 1200)}, 1000)
+mel.connect_material_property(normal, "", ue.MaterialProperty.MP_NORMAL)
+mel.connect_material_property(scalar(terrain, "Roughness", 0.95, 1300), "", ue.MaterialProperty.MP_ROUGHNESS)
+mel.recompile_material(terrain)
+library.save_loaded_asset(terrain)
+
+specs = json.loads((source / "surfaces.json").read_text(encoding="utf-8"))
+surface_instances = {}
+for hole in range(1, 10):
+    mesh = library.load_asset(manifest[f"Hole{hole}"])
+    swapped = 0
+    for slot, sm in enumerate(mesh.static_materials):
+        match = re.search(r"Surface(\d+)", str(sm.material_slot_name))
+        if not match or specs[int(match.group(1))] is None:
+            continue
+        sid = int(match.group(1))
+        spec = specs[sid]
+        if sid not in surface_instances:
+            old = mesh.get_material(slot)
+            textures = {str(p.parameter_info.name): p.parameter_value for p in old.get_editor_property("texture_parameter_values")}
+            name = f"MI_Surface{sid}"
+            if library.does_asset_exist("/Game/Materials/" + name):
+                library.delete_asset("/Game/Materials/" + name)
+            mi = tools.create_asset(name, "/Game/Materials", ue.MaterialInstanceConstant, ue.MaterialInstanceConstantFactoryNew())
+            mel.set_material_instance_parent(mi, terrain)
+            mel.set_material_instance_texture_parameter_value(mi, "Tex", textures["BaseColorTexture"])
+            mel.set_material_instance_texture_parameter_value(mi, "Normal", textures["NormalTexture"])
+            mel.set_material_instance_vector_parameter_value(mi, "Color", ue.LinearColor(*spec["color"], 1))
+            for key, param in [("normal", "NormalStrength"), ("rough", "Roughness"), ("tint", "Tint"), ("grid", "Grid"),
+                               ("lo", "Lo"), ("hi", "Hi"), ("speed", "Speed")]:
+                mel.set_material_instance_scalar_parameter_value(mi, param, spec[key])
+            library.save_loaded_asset(mi)
+            surface_instances[sid] = mi
+        mesh.set_material(slot, surface_instances[sid])
+        swapped += 1
+    if not swapped:
+        raise RuntimeError(f"Hole{hole}: no Surface material slots found ({[str(m.material_slot_name) for m in mesh.static_materials]})")
+    library.save_loaded_asset(mesh)
+
+# Ball: bright, slightly self-lit so it reads at any distance; the client sets the colour per player.
+ball = fresh_material("M_Ball")
+ball_color = node(ball, ue.MaterialExpressionVectorParameter, -600, 0, parameter_name="Color", default_value=ue.LinearColor(1, 1, 1, 1))
+glow = node(ball, ue.MaterialExpressionMultiply, -300, 200)
+mel.connect_material_expressions(ball_color, "", glow, "A")
+mel.connect_material_expressions(scalar(ball, "Glow", 0.6, 300), "", glow, "B")
+mel.connect_material_property(ball_color, "", ue.MaterialProperty.MP_BASE_COLOR)
+mel.connect_material_property(glow, "", ue.MaterialProperty.MP_EMISSIVE_COLOR)
+mel.connect_material_property(scalar(ball, "Roughness", 0.35, 500), "", ue.MaterialProperty.MP_ROUGHNESS)
+mel.recompile_material(ball)
+library.save_loaded_asset(ball)
 
 stage = "/Game/CourseStage"
 levels = ue.get_editor_subsystem(ue.LevelEditorSubsystem)

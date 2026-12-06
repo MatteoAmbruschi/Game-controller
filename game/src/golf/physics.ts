@@ -11,7 +11,8 @@ const M = 0.04593;
 const AREA = Math.PI * R * R;
 const RHO = 1.2;
 const CD = 0.24;
-export const HOLE_R = 0.054;
+// Buca ingrandita (reale 5,4 cm) per bilanciare la palla disegnata più grande e leggerla da lontano.
+export const HOLE_R = 0.1;
 
 // per superficie: restituzione normale, attrito al rimbalzo, decelerazione di rotolamento (m/s^2 / g)
 const SURF: Record<number, { e: number; fb: number; roll: number }> = {
@@ -50,6 +51,8 @@ export class BallSim {
   maxHeight = 0;
   private treeHit = new Set<number>();
   private stillTime = 0;
+  /** già deviata dal bordo in questo passaggio sulla buca: niente seconda frenata finché non ne esce */
+  private lipped = false;
   onBounce?: (speed: number, surface: number) => void;
   onTree?: () => void;
   onLip?: () => void;
@@ -79,6 +82,7 @@ export class BallSim {
     this.maxHeight = this.pos.y;
     this.treeHit.clear();
     this.stillTime = 0;
+    this.lipped = false;
   }
 
   get moving() { return this.state === 'flight' || this.state === 'roll'; }
@@ -210,7 +214,8 @@ export class BallSim {
     const c = this.course;
     const dx = this.pos.x - c.pin.x, dz = this.pos.z - c.pin.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > HOLE_R + 0.01) return false;
+    if (dist > HOLE_R + 0.01) { this.lipped = false; return false; }
+    if (this.lipped) return false;
     const sp = Math.hypot(this.vel.x, this.vel.z);
     const maxSp = fromAir ? 3.5 : 1.65;
     if (sp < maxSp) {
@@ -227,6 +232,7 @@ export class BallSim {
       const vx = this.vel.x, vz = this.vel.z;
       this.vel.x = (vx * cs - vz * sn) * 0.7; this.vel.z = (vx * sn + vz * cs) * 0.7;
       this.pos.x += this.vel.x * DT * 4; this.pos.z += this.vel.z * DT * 4;
+      this.lipped = true;
       this.onLip?.();
     }
     return false;

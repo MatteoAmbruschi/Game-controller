@@ -6,6 +6,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
 #include "DrawDebugHelpers.h"
@@ -81,7 +82,13 @@ void AGolfMode::StartPlay()
     for(int32 I=0; I<3; ++I) Limbs.Add(Piece(Asset(FString::Printf(TEXT("Swing%d"),I))));
     for(auto& Limb:Limbs) Limb->SetVisibility(false);
     UStaticMesh* Sphere = LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-    for(int32 I=0; I<4; ++I) { auto* Ball=Piece(Sphere); Ball->SetVisibility(false); Balls.Add(Ball); }
+    UMaterialInterface* BallMaterial = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_Ball.M_Ball"));
+    for(int32 I=0; I<4; ++I) {
+        auto* Ball=Piece(Sphere); Ball->SetVisibility(false); Balls.Add(Ball);
+        auto* Look=BallMaterial?UMaterialInstanceDynamic::Create(BallMaterial,this):nullptr;
+        if(Look) Ball->SetMaterial(0,Look);
+        BallLooks.Add(Look);
+    }
     for(const TCHAR* Name : {TEXT("Canopy"), TEXT("CanopyVista")})
     {
         auto* F = NewObject<UInstancedStaticMeshComponent>(this);
@@ -266,9 +273,18 @@ void AGolfMode::DrawFrame(float Dt)
             FVector P=Point(*Pos);
             const TSharedPtr<FJsonObject>* Last=nullptr;
             if(Prior.IsValidIndex(I) && Prior[I]->AsObject()->TryGetObjectField(TEXT("point"),Last)) P=FMath::Lerp(Point(*Last),P,Alpha);
+            // Drawn about twice the real size up close and growing with distance, so it stays visible in flight;
+            // lifted so the larger sphere still rests on the ground instead of sinking into it.
+            const double Radius=FMath::Max(4.5,FVector::Distance(P,Eye)*.0045);
+            P.Z+=Radius-2.135;
             Balls[I]->SetWorldLocation(P);
-            Balls[I]->SetWorldScale3D(FVector(FMath::Max(2.135,FVector::Distance(P,Eye)*.0022)/50));
-            if(B->GetBoolField(TEXT("marker"))) DrawDebugPoint(GetWorld(),P+FVector(0,0,45),8,FColor::FromHex(FString::Printf(TEXT("%06x"),(int32)B->GetNumberField(TEXT("color")))),false,0);
+            Balls[I]->SetWorldScale3D(FVector(Radius/50));
+            const bool bMulti=B->GetBoolField(TEXT("marker"));
+            const FColor Player=FColor::FromHex(FString::Printf(TEXT("%06x"),(int32)B->GetNumberField(TEXT("color"))));
+            // Multiplayer: each ball takes its player's colour (as on the HUD); alone it stays white.
+            if(BallLooks.IsValidIndex(I) && BallLooks[I])
+                BallLooks[I]->SetVectorParameterValue(TEXT("Color"),bMulti?FMath::Lerp(FLinearColor::White,FLinearColor(Player),.85f):FLinearColor::White);
+            if(bMulti) DrawDebugPoint(GetWorld(),P+FVector(0,0,Radius+40),14,Player,false,0);
         }
     }
     for(const auto& P:F->GetArrayField(TEXT("aim"))) DrawDebugPoint(GetWorld(),Point(P->AsObject()),3,FColor::White,false,0);
