@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 
 export default defineConfig({
   root: resolve(import.meta.dirname, 'game'),
-  publicDir: false,
+  publicDir: resolve(import.meta.dirname, 'game/public'),
   build: {
     outDir: resolve(import.meta.dirname, 'game/dist'),
     emptyOutDir: true,

@@ -45,7 +45,7 @@ export class VirtualPad {
     window.addEventListener('pointerup', () => { this.mouseDown = false; this.theta = 0; this.twist = 0; });
     const keyMap: Record<string, number> = {
       ArrowUp: BTN_UP, ArrowDown: BTN_DOWN, ArrowLeft: BTN_LEFT, ArrowRight: BTN_RIGHT,
-      Enter: BTN_A, ' ': BTN_A, Backspace: BTN_B, Escape: BTN_B, '+': BTN_PLUS, '-': BTN_MINUS,
+      Enter: BTN_A, ' ': BTN_A, Backspace: BTN_B, Escape: BTN_B, '+': BTN_PLUS, '-': BTN_MINUS, m: BTN_MINUS, M: BTN_MINUS,
     };
     window.addEventListener('keydown', (e) => {
       const b = keyMap[e.key];

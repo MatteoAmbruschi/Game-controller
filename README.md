@@ -34,7 +34,11 @@ Gradle in `D:\Android\gradle`.
 
 ## Come si gioca
 Il golfista **segue sempre il telefono**: alzi il telefono e la mazza si alza. Non serve premere niente per tirare.
-1. Sul titolo premi **A** (oppure Invio). Ogni telefono collegato è un giocatore (massimo 4, a turni).
+1. Sul titolo scegli i giocatori con **▲ ▼** (fino a 4) e premi **A** (oppure Invio). Ogni telefono collegato è
+   un giocatore. Se i giocatori sono più dei telefoni, i telefoni si passano di mano: si gioca **un tiro a testa**
+   (G1, G2, G3…, saltando chi ha già imbucato). Quando tocca a un altro giocatore sullo stesso telefono compare
+   "Tocca a G2 — passa il telefono": il tiro si sblocca solo quando il nuovo giocatore preme **A**, così passarsi
+   il telefono non fa partire colpi. Sul titolo **◀ ▶** cambia il numero di buche (9 o 3) e **B** la grafica.
 2. Impugna il telefono come una mazza: **retro nel palmo, schermo in alto**. L'inclinazione naturale (~30° dalla
    verticale) vale "mazza dritta"; va bene qualunque inclinazione tra 0° e ~60°, perché il riferimento si fissa quando stai fermo.
 3. Resta fermo un attimo (circa 0,2 s). L'indicatore a destra diventa verde: **PRONTO**, e il telefono vibra.
@@ -103,6 +107,18 @@ Senza telefono: tieni premuto il mouse, trascina in giù (backswing) e poi in su
 - Le VPN (es. NordVPN/NordLynx) possono bloccare la LAN: abilita "rete locale visibile" o disattivala.
 - Il riconoscimento dello swing usa i timestamp del sensore del telefono, quindi il jitter del Wi-Fi
   non altera potenza e direzione; ritarda solo l'istante in cui la palla parte.
+
+## Musica e suoni
+Musica di sottofondo (una per il menu, una per il percorso, con dissolvenza), cinguettii sul percorso, jingle
+(birdie, par, bogey, acqua, cambio turno), voce dell'annunciatore ("Hole number 3", "Birdie!", "Out of bounds"),
+applausi della folla e suoni d'interfaccia. Durante voci e jingle la musica si abbassa da sola.
+Il colpo della mazza, i rimbalzi e gli alberi restano generati in tempo reale (cambiano con la forza del colpo).
+**−** sul telefono (o **M** sulla tastiera) attiva o disattiva musica e ambiente. Il browser fa partire l'audio
+solo dopo un clic o un tocco sulla pagina: se il gioco è comandato solo dal telefono, clicca una volta sulla TV o sul PC.
+
+Tutti i file sono gratuiti e vengono da OpenGameArt.org: CC0 (Kenney, hernandack, pmiller, isaiah658, rubberduck)
+e CC-BY 4.0 (folla: Gregor Quendel; voci: vircon32), citati nella schermata titolo. Elenco completo con link in
+`game/public/audio/CREDITS.md`. Per cambiare un suono basta sostituire il file con lo stesso nome.
 
 ## Struttura
 ```

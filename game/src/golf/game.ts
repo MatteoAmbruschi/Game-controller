@@ -1,6 +1,6 @@
 // Logica di gioco: menu, turni, colpi, penalità, punteggi.
 import {
-  BTN_A, BTN_B, BTN_DOWN, BTN_LEFT, BTN_PLUS, BTN_RIGHT, BTN_UP, FX_FAIL, FX_IMPACT, FX_SUCCESS, FX_SWEET, FX_TICK, FX_TURN,
+  BTN_A, BTN_B, BTN_DOWN, BTN_LEFT, BTN_MINUS, BTN_PLUS, BTN_RIGHT, BTN_UP, FX_FAIL, FX_IMPACT, FX_SUCCESS, FX_SWEET, FX_TICK, FX_TURN,
 } from '../../../shared/protocol.ts';
 import { type ControllerHub, KEYBOARD_PLAYER, type Pad } from '../net/controller.ts';
 import { FULL_SWING, PUTT_SWING, SwingDetector, type SwingResult } from '../input/swing.ts';
@@ -19,6 +19,7 @@ import { Vector3 } from 'three';
 const PLAYER_COLORS = [0xeb4034, 0x3478eb, 0x2eb450, 0xf0be28];
 const KEYBOARD_COLOR = 0x9b59d0;
 const MAX_OVER_PAR = 5;
+const MAX_PLAYERS = 4;
 
 type State = 'title' | 'intro' | 'aim' | 'flight' | 'result' | 'holeEnd' | 'final';
 
@@ -76,6 +77,15 @@ export class Game {
   private qualityPref: QualityPref;
   private onQualityChange: (q: QualityPref) => void;
   private lastNet = 0;
+  /** giocatori della prossima partita: possono essere più dei telefoni (si passano il telefono, un tiro a testa) */
+  numPlayers = 1;
+  private lastPadCount = 0;
+  /** ultimo giocatore che ha usato ciascun controller: se cambia, si aspetta il passaggio del telefono */
+  private lastUser = new Map<number, Player>();
+  /** primo turno della buca (parte il primo giocatore) */
+  private firstTurn = true;
+  /** il telefono va passato al giocatore di turno: rilevatore disarmato finché non preme A */
+  private waitHandover = false;
 
   constructor(hub: ControllerHub, world: World, hud: Hud, sfx: Sfx, qualityPref: QualityPref, onQualityChange: (q: QualityPref) => void) {
     this.hub = hub; this.world = world; this.hud = hud; this.sfx = sfx;
@@ -105,6 +115,7 @@ export class Game {
         this.hud.setHint('PRONTO — fai lo swing!');
         this.hub.text(padId, 'PRONTO: fai lo swing!');
         this.hub.fx(padId, FX_TICK, 0.6);
+        this.sfx.readyTick();
       },
       unready: () => { if (mine()) this.readyHint(); },
       backswing: () => { if (mine()) { this.hud.setHint(''); this.recorder.markBackswing(padId); } },
@@ -143,6 +154,7 @@ export class Game {
   }
 
   private readyHint() {
+    if (this.waitHandover) { this.handoverHint(); return; }
     const putter = !!this.club().putter;
     this.hud.setHint(putter ? 'Impugna il telefono come il putter, fermo un attimo… poi colpo morbido' : 'Impugna il telefono come una mazza (schermo in alto), fermo un attimo…');
     this.hub.text(this.activePadId(), 'Impugna come una mazza (schermo in alto) e resta fermo un attimo');
@@ -156,6 +168,13 @@ export class Game {
     this.world.golfer.group.visible = false;
     this.hud.showHud(false);
     const pads = this.hub.connectedPads();
+    // un nuovo telefono collegato aggiunge un giocatore; meno giocatori dei telefoni non ha senso
+    if (pads.length > this.lastPadCount) this.numPlayers = Math.min(MAX_PLAYERS, Math.max(this.numPlayers, pads.length));
+    this.lastPadCount = pads.length;
+    this.sfx.setMusic('menu');
+    this.sfx.setAmbience(false);
+    const phones = pads.length;
+    const shared = phones > 0 && this.numPlayers > phones;
     const urls = this.hub.lanUrls;
     const base = urls[0] ?? location.origin;
     const padList = pads.length
@@ -183,20 +202,35 @@ export class Game {
           </div>
         </div>
         <div class="opts">
+          <span>▲ ▼ Giocatori: <b>${this.numPlayers}</b>${shared ? ` <small>(${phones === 1 ? 'un telefono' : `${phones} telefoni`}: a turno, un tiro a testa)</small>` : ''}</span>
           <span>◀ ▶ Buche: <b>${this.holeCount}</b></span>
-          <span>▲ ▼ Grafica: <b>${this.qualityPref}</b></span>
+          <span><b class="k">B</b> Grafica: <b>${this.qualityPref}</b></span>
+          <span><b class="k">−</b> Musica: <b>${this.sfx.musicOn ? 'sì' : 'no'}</b></span>
         </div>
+        ${this.sfx.ready ? '' : '<p class="audio-hint">🔇 Clicca o tocca lo schermo una volta per attivare l\'audio</p>'}
+        <p class="credits">Musica e suoni: hernandack, pmiller, isaiah658, Kenney, rubberduck (CC0) · Gregor Quendel, vircon32 (CC-BY 4.0) — OpenGameArt.org</p>
       </div>`);
   }
 
   startGame(onlyVirtual = false) {
     const pads = this.hub.connectedPads().filter((p) => !onlyVirtual || p.virtual);
     if (!pads.length) return;
-    this.players = pads.map((p) => ({
-      padId: p.player, name: p.virtual ? 'Mouse' : `G${p.player + 1}`, color: this.padColor(p),
-      scores: [], strokes: 0, ball: { x: 0, z: 0 }, prevBall: { x: 0, z: 0 }, holed: false,
-    }));
+    // più giocatori che controller: i controller si assegnano a rotazione (G1, G3 sul primo telefono…)
+    const n = Math.max(pads.length, this.numPlayers);
+    this.players = Array.from({ length: n }, (_, i) => {
+      const pad = pads[i % pads.length];
+      const solo = n === 1 && pad.virtual;
+      return {
+        padId: pad.player, name: solo ? 'Mouse' : `G${i + 1}`, color: solo ? KEYBOARD_COLOR : PLAYER_COLORS[i % PLAYER_COLORS.length],
+        scores: [], strokes: 0, ball: { x: 0, z: 0 }, prevBall: { x: 0, z: 0 }, holed: false,
+      };
+    });
+    this.lastUser.clear();
+    this.waitHandover = false;
     this.sfx.unlock();
+    this.sfx.uiStart();
+    this.sfx.setMusic('course');
+    this.sfx.setAmbience(true);
     this.hud.hideOverlay();
     this.hud.showHud(true);
     this.holeIdx = 0;
@@ -219,6 +253,9 @@ export class Game {
     this.state = 'intro';
     this.stateT = 0;
     this.current = 0;
+    this.firstTurn = true;
+    this.waitHandover = false;
+    this.sfx.holeIntro(this.holeIdx + 1);
     this.world.golfer.group.visible = false;
     this.updateHud();
     this.hud.showBanner(`<div class="hole">Buca ${this.holeIdx + 1}</div><div>Par ${def.par} · ${def.length} m</div>`, 3200);
@@ -243,13 +280,23 @@ export class Game {
   }
 
   private nextTurn() {
-    const c = this.course!;
     const left = this.players.filter((p) => !p.holed);
     if (!left.length) { this.endHole(); return; }
-    const notTeed = left.filter((p) => p.strokes === 0);
-    const next = notTeed.length ? notTeed[0]
-      : left.reduce((a, b) => (c.distToPin(a.ball.x, a.ball.z) >= c.distToPin(b.ball.x, b.ball.z) ? a : b));
+    // si alterna un tiro a testa, nell'ordine dei giocatori, saltando chi ha già imbucato
+    const n = this.players.length;
+    const from = this.firstTurn ? 0 : this.current + 1;
+    this.firstTurn = false;
+    let next = left[0];
+    for (let k = 0; k < n; k++) {
+      const p = this.players[(from + k) % n];
+      if (!p.holed) { next = p; break; }
+    }
+    const changed = next !== this.cur();
     this.current = this.players.indexOf(next);
+    // stesso telefono ma giocatore diverso da chi l'ha usato per ultimo: va passato di mano
+    const prevUser = this.lastUser.get(next.padId);
+    this.waitHandover = !!prevUser && prevUser !== next;
+    if (changed && n > 1) this.sfx.turn();
     this.setupAim();
   }
 
@@ -273,18 +320,35 @@ export class Game {
     this.world.clearTrail();
     for (const d of this.dets.values()) d.arm(false);
     this.det.setProfile(this.club().putter ? PUTT_SWING : FULL_SWING);
-    this.det.arm(true);
+    this.det.arm(!this.waitHandover);
     this.world.golfer.setColor(p.color);
     this.world.golfer.setPutter(!!this.club().putter);
     this.placeGolfer(true);
     this.readyHint();
-    for (const o of this.players) if (o !== p) this.hub.text(o.padId, `Tocca a ${p.name}`);
+    for (const o of this.players) if (o !== p && o.padId !== p.padId) this.hub.text(o.padId, `Tocca a ${p.name}`);
     this.hub.fx(p.padId, FX_TURN, 0.7);
+    if (this.waitHandover) this.hud.showBanner(`<div class="hole" style="color:#${p.color.toString(16).padStart(6, '0')}">Tocca a ${p.name}</div><div>Passa il telefono · premi A</div>`, 2600);
     this.updateBalls();
     this.updateHud();
   }
 
   private club(): Club { return CLUBS[this.clubIdx]; }
+
+  private handoverHint() {
+    const p = this.cur();
+    this.hud.setHint(`${p.name}: prendi il telefono e premi A`);
+    this.hub.text(this.activePadId(), `${p.name}: premi A quando hai il telefono in mano`);
+  }
+
+  /** il nuovo giocatore ha il telefono: si può tirare */
+  private confirmHandover() {
+    this.waitHandover = false;
+    this.lastUser.set(this.cur().padId, this.cur());
+    this.det.arm(true);
+    this.sfx.uiMove();
+    this.hud.hideBanner();
+    this.readyHint();
+  }
 
   private autoAim() {
     const c = this.course!, p = this.cur();
@@ -347,6 +411,7 @@ export class Game {
     const speed = ballSpeedFor(club, power) * lieMul;
     p.prevBall = { ...p.ball };
     p.strokes++;
+    this.lastUser.set(p.padId, p);
     this.shotStart = { ...p.ball };
     const sim = this.sim!;
     sim.place(p.ball.x, p.ball.z);
@@ -389,9 +454,7 @@ export class Game {
         const diff = p.strokes - c.def.par;
         const names: Record<string, string> = { '-3': 'ALBATROSS!', '-2': 'EAGLE!', '-1': 'BIRDIE!', '0': 'PAR', '1': 'Bogey', '2': 'Doppio bogey' };
         msg = p.strokes === 1 ? 'HOLE IN ONE!!' : names[String(diff)] ?? `+${diff}`;
-        this.sfx.cup();
-        this.sfx.applause(diff < 0 || p.strokes === 1 ? 1.5 : diff === 0 ? 1 : 0.4);
-        if (diff < 0 || p.strokes === 1) this.sfx.fanfare();
+        this.sfx.holed(p.strokes, diff);
         rumble = FX_SUCCESS;
         break;
       }
@@ -407,6 +470,7 @@ export class Game {
         p.strokes++;
         p.ball = { ...p.prevBall };
         msg = 'Fuori limite! +1 colpo';
+        this.sfx.outOfBounds();
         rumble = FX_FAIL;
         break;
       }
@@ -416,11 +480,14 @@ export class Game {
         const d = c.distToPin(p.ball.x, p.ball.z);
         msg = `${Math.round(shotLen)} m · ${SURFACE_NAMES[s]}<small>${d < 10 ? d.toFixed(1) : Math.round(d)} m alla buca</small>`;
         if (s === S_GREEN && this.club().putter && d < 1) msg = `Quasi!<small>${(d * 100).toFixed(0)} cm</small>`;
+        // in green vicino alla bandiera da lontano: applauso
+        if (s === S_GREEN && !this.club().putter && shotLen > 30 && d < 6) this.sfx.niceShot(d < 2);
       }
     }
     if (!p.holed && p.strokes >= c.def.par + MAX_OVER_PAR) {
       p.holed = true;
       msg += '<small>Palla raccolta</small>';
+      this.sfx.pickedUp();
     }
     if (rumble) this.hub.fx(p.padId, rumble, 1);
     this.resultText = msg;
@@ -446,7 +513,7 @@ export class Game {
       this.state = 'final';
       this.stateT = 0;
       this.hud.showOverlay(this.scorecardHtml(true));
-      this.sfx.fanfare();
+      this.sfx.finale();
       for (const p of this.players) this.hub.text(p.padId, 'Partita finita! A = nuova partita');
       return;
     }
@@ -484,14 +551,26 @@ export class Game {
 
   // ================================================================ input
   private onButton(pad: Pad, bit: number) {
+    // "−" (o M sulla tastiera): musica e ambiente sì/no, in qualunque momento
+    if (bit === BTN_MINUS) {
+      const on = this.sfx.toggleMusic();
+      if (this.state === 'title') this.showTitle();
+      else this.hud.showBanner(`<div>Musica ${on ? 'attiva' : 'disattivata'}</div>`, 1200);
+      return;
+    }
     switch (this.state) {
       case 'title':
         if (bit === BTN_A || bit === BTN_PLUS) this.startGame();
-        else if (bit === BTN_LEFT || bit === BTN_RIGHT) { this.holeCount = this.holeCount === 9 ? 3 : 9; this.sfx.blip(); this.showTitle(); }
+        else if (bit === BTN_LEFT || bit === BTN_RIGHT) { this.holeCount = this.holeCount === 9 ? 3 : 9; this.sfx.uiMove(bit === BTN_RIGHT); this.showTitle(); }
         else if (bit === BTN_UP || bit === BTN_DOWN) {
+          this.numPlayers = Math.max(1, Math.min(MAX_PLAYERS, this.numPlayers + (bit === BTN_UP ? 1 : -1)));
+          this.sfx.uiMove(bit === BTN_UP);
+          this.showTitle();
+        } else if (bit === BTN_B) {
           const order: QualityPref[] = ['auto', 'low', 'medium', 'high'];
-          this.qualityPref = order[(order.indexOf(this.qualityPref) + (bit === BTN_UP ? 1 : 3)) % 4];
+          this.qualityPref = order[(order.indexOf(this.qualityPref) + 1) % 4];
           this.onQualityChange(this.qualityPref);
+          this.sfx.uiMove();
           this.showTitle();
         }
         break;
@@ -500,6 +579,7 @@ export class Game {
         break;
       case 'aim':
         if (!this.isCurrentPad(pad)) return;
+        if (this.waitHandover && bit === BTN_A) { this.confirmHandover(); return; }
         if (bit === BTN_UP || bit === BTN_DOWN) {
           const n = this.clubIdx + (bit === BTN_UP ? -1 : 1);
           if (n >= 0 && n < CLUBS.length) {
@@ -507,7 +587,7 @@ export class Game {
             this.det.setProfile(this.club().putter ? PUTT_SWING : FULL_SWING);
             this.world.golfer.setPutter(!!this.club().putter);
             this.placeGolfer(false);
-            this.sfx.blip(bit === BTN_UP);
+            this.sfx.uiClub(bit === BTN_UP);
             this.updateHud();
           }
         } else if (bit === BTN_B) {

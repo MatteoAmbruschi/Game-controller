@@ -59,6 +59,7 @@ requestAnimationFrame(frame);
 // ?autostart: avvia subito una partita col controller mouse/tastiera (test e demo)
 const params = new URLSearchParams(location.search);
 if (params.get('rec') === '0') game.recorder.enabled = false;
+if (params.has('players')) game.numPlayers = Math.max(1, Math.min(4, Number(params.get('players')) || 1));
 if (params.has('autostart')) {
   // con autoswing il pad virtuale riceve solo campioni sintetici
   if (params.has('autoswing')) hub.ingest(KEYBOARD_PLAYER, 0, [{ t: 0, qx: 0, qy: 0, qz: 0, qw: 1, gx: 0, gy: 0, gz: 0, ax: 0, ay: 0, az: 9.81 }], true);
