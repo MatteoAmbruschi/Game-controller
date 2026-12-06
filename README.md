@@ -1,21 +1,23 @@
 # Swing Golf — il tuo vecchio Android come motion controller
 
 Un gioco di golf 3D giocato con **lo swing vero**: il telefono legge giroscopio e accelerometro
-a centinaia di Hz e li manda al PC via Wi-Fi (UDP). Il PC fa da server; il gioco gira nel browser
-del PC **o della TV** (`http://IP-DEL-PC:8080`).
+a centinaia di Hz e li manda al PC via Wi-Fi (UDP). Sul PC il servizio Node esegue la partita e il client
+**Unreal Engine 5** la disegna; per giocare sulla TV collega il PC con un cavo HDMI.
 
 ```
-[Telefono: app Kotlin]  --UDP ~400 Hz-->  [PC: server Node]  --WebSocket-->  [Browser PC / TV]
- sensori + pulsanti       <--vibrazione/testi--   relay, ping, clock sync         Three.js + fisica
+[Telefono: app Kotlin]  --UDP ~400 Hz-->  [PC: servizio Node]  --WebSocket /display-->  [Client Unreal]
+ sensori + pulsanti       <--vibrazione/testi--  swing, fisica, partita       scena 3D + HUD web sovrapposto
 ```
 
 ## Avvio rapido
+Dal pacchetto: doppio clic su `Gioca.cmd` (o `Buca pilota.cmd`). Dai sorgenti:
 ```powershell
 npm install
-npm run dev          # sviluppo (Vite con hot-reload) su http://localhost:8080
-npm start            # build ottimizzata + server (consigliato per la TV)
+npm run desktop:package -- -EngineRoot D:/Games/Fortnite/UE_5.8   # compila il client Unreal (una volta)
+npm run desktop          # avvia servizio + client (usa l'ultimo pacchetto in desktop/dist)
+npm run dev              # solo servizio, con l'HUD servito da Vite (hot-reload), per sviluppare l'HUD
 ```
-La console stampa l'indirizzo da aprire sulla TV e il link all'APK.
+La console stampa il link all'APK per il telefono.
 
 **Prima volta:** apri le porte nel firewall, solo verso la rete locale (chiede l'amministratore):
 ```powershell
@@ -92,7 +94,8 @@ Senza telefono: tieni premuto il mouse, trascina in giù (backswing) e poi in su
   RTT, latenza telefono→server, pacchetti persi, ed esito di ogni swing (velocità, faccia, tempo).
 - **Registrare swing reali**: con `/debug.html` aperto ogni swing del telefono viene salvato in `recordings/`
   (da 1,5 s prima del backswing a 0,8 s dopo l'impatto). Il pulsante "Salva ultimi 12 s" registra a mano.
-- **Ogni colpo giocato col telefono** viene salvato in `recordings/` anche dal gioco (`?rec=0` per disattivare).
+- **Ogni colpo giocato col telefono** viene salvato in `recordings/` anche dal gioco (`--no-record` sul servizio per
+  disattivare).
 - `npm run replay [file…]`: ripassa le registrazioni nel rilevatore attuale e le confronta con il risultato avuto
   in gioco (velocità di picco e media, potenza, faccia, traiettoria, saturazione). I putt (`…-p.json`) usano il
   profilo putter.
@@ -100,21 +103,22 @@ Senza telefono: tieni premuto il mouse, trascina in giù (backswing) e poi in su
 - `tests/real-swings.test.ts`: regressione su 9 swing reali (in `tests/fixtures/swings/`).
 - `npm run sim`: telefono simulato via UDP, con uno swing ogni 6 s.
 - `npm test`: test unitari (protocollo, dedup, AHRS e saturazione, rilevatore di swing, fisica).
-- `node scripts/e2e.mjs <cartella> [secondi] [url]`: partita automatica in Chrome headless con screenshot.
-- Grafica: sul titolo con ▲▼ (`auto`/`low`/`medium`/`high`), oppure `?q=low` nell'URL.
-  `auto` scende a `low` se gli fps restano sotto 40.
+- Partita automatica con schermate: vedi le opzioni di test più sotto (`SWING_AUTOSTART`, `SWING_AUTOSWING`,
+  `SWING_SHOTS`).
 
-## Versione PC/TV (Windows, Unreal Engine 5)
+## Il gioco su PC/TV (Windows, Unreal Engine 5)
 La partita (rilevamento dello swing, fisica a 240 Hz, turni, punteggi) gira nel **servizio locale** Node
-(`server/src/index.ts --desktop`, logica in `server/src/display.ts`). È lo stesso codice TypeScript del gioco web, quindi
-uno swing registrato dà lo stesso esito nelle due versioni. Il servizio manda 60 volte al secondo, sul WebSocket locale
+(`server/src/index.ts`, logica in `server/src/display.ts` e `game/src/golf/`), quindi uno swing registrato dà lo stesso
+esito nei test e in gioco. Il servizio manda 60 volte al secondo, sul WebSocket locale
 `/display`, la posizione della telecamera, della palla e dei pezzi del golfista, la linea di mira e i suoni/HUD da
 eseguire (`shared/display.ts`). Il client grafico interpola fra i frame.
 
 - `npm run desktop` avvia servizio e client grafico con un solo comando (`npm run desktop:pilot` = solo buca 2, la pilota).
-  Nel pacchetto Unreal avvia il client nativo (`Windows/SwingGolf/Binaries/Win64/SwingGolf.exe`; `Windows/SwingGolf.exe`
-  è solo un avviatore). Altrimenti, per esempio dai sorgenti, apre l'**anteprima** three.js in una finestra di Chrome/Edge,
-  che usa gli stessi asset. Il telefono si collega come sempre.
+  Avvia il client nativo (`Windows/SwingGolf/Binaries/Win64/SwingGolf.exe`; `Windows/SwingGolf.exe` è solo un
+  avviatore): nel pacchetto quello accanto, dai sorgenti quello dell'ultimo pacchetto in `desktop/dist`. Il telefono si
+  collega come sempre.
+- **TV**: collega il PC con un cavo HDMI (latenza minima). Duplicare lo schermo senza fili (Miracast, Steam Link)
+  funziona ma aggiunge ritardo.
 - **Campo**: `npm run desktop:assets` ricava dalle definizioni delle buche (`game/src/golf/holes.ts`) terreno, superfici,
   acqua, bandiera, alberi e golfista in glTF (`game/dist/course/`). Sono gli stessi vertici della fisica, quindi la sponda
   visibile coincide con il limite dell'acqua e la pendenza del green è quella del putt. Texture e cielo: Poly Haven CC0
@@ -137,8 +141,8 @@ eseguire (`shared/display.ts`). Il client grafico interpola fra i frame.
   `SWING_SHOTS=12,20` salva schermate in `Saved/Shots` e poi chiude il gioco, `SWING_CAMERA=x,y,z,lx,ly,lz` fissa la
   telecamera, `SWING_NO_OVERLAY=1` toglie l'HUD web. Il log `LogGolf: perf` riporta fps e tempi ogni 2 s.
 - **Pacchetto**: `npm run desktop:package` compila il client Unreal e crea `desktop/dist/SwingGolf-Unreal-….zip`.
-  Usa `-EngineRoot <cartella UE_5.8>` (o la variabile `UE_ROOT`) se l'engine non è nel registro. `pwsh scripts/package-desktop.ps1 -Preview` crea
-  invece il pacchetto con l'anteprima, senza Unreal. Nel pacchetto: `Gioca.cmd` e `Buca pilota.cmd` (Node incluso).
+  Usa `-EngineRoot <cartella UE_5.8>` (o la variabile `UE_ROOT`) se l'engine non è nel registro. Nel pacchetto:
+  `Gioca.cmd` e `Buca pilota.cmd` (Node incluso).
 
 ## Latenza: cosa conta
 - Telefono e PC sulla stessa rete, possibilmente a 5 GHz. Se il PC può, collegalo via cavo al router.
@@ -152,8 +156,7 @@ Musica di sottofondo (una per il menu, una per il percorso, con dissolvenza), ci
 (birdie, par, bogey, acqua, cambio turno), voce dell'annunciatore ("Hole number 3", "Birdie!", "Out of bounds"),
 applausi della folla e suoni d'interfaccia. Durante voci e jingle la musica si abbassa da sola.
 Il colpo della mazza, i rimbalzi e gli alberi restano generati in tempo reale (cambiano con la forza del colpo).
-**−** sul telefono (o **M** sulla tastiera) attiva o disattiva musica e ambiente. Il browser fa partire l'audio
-solo dopo un clic o un tocco sulla pagina: se il gioco è comandato solo dal telefono, clicca una volta sulla TV o sul PC.
+**−** sul telefono (o **M** sulla tastiera) attiva o disattiva musica e ambiente.
 
 Tutti i file sono gratuiti e vengono da OpenGameArt.org: CC0 (Kenney, hernandack, pmiller, isaiah658, rubberduck)
 e CC-BY 4.0 (folla: Gregor Quendel; voci: vircon32), citati nella schermata titolo. Elenco completo con link in
@@ -162,10 +165,10 @@ e CC-BY 4.0 (folla: Gregor Quendel; voci: vircon32), citati nella schermata tito
 ## Struttura
 ```
 android/     app controller (Kotlin, nessuna libreria esterna)
-server/      server Node (UDP + HTTP + WebSocket), TypeScript eseguito nativamente da Node ≥ 23
+server/      servizio Node (UDP + HTTP + WebSocket + partita), TypeScript eseguito nativamente da Node ≥ 23
 shared/      protocollo condiviso (vedi protocol/PROTOCOL.md)
-game/        gioco (Vite + three.js): input/ (swing), net/ (controller), golf/ (percorso, fisica, scena)
+game/        logica di gioco e HUD (Vite): input/ (swing), net/ (controller), golf/ (percorso, fisica, partita)
 desktop/     client Unreal Engine 5 per PC/TV (C++, configurazione, import asset, Art/ con texture CC0)
 tests/       vitest
-scripts/     setup Android, build APK, firewall, simulatore, e2e, asset e pacchetto desktop
+scripts/     setup Android, build APK, firewall, simulatore, asset e pacchetto desktop
 ```

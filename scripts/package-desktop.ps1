@@ -1,36 +1,33 @@
-param([string]$EngineRoot=$env:UE_ROOT,[switch]$Preview)
+param([string]$EngineRoot=$env:UE_ROOT)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location $root
 try {
-    if (!$Preview -and !$EngineRoot) {
+    if (!$EngineRoot) {
         $entry=Get-ChildItem 'HKLM:\SOFTWARE\EpicGames\Unreal Engine' -ErrorAction SilentlyContinue |
             Sort-Object PSChildName -Descending | Select-Object -First 1
         if ($entry) {$EngineRoot=(Get-ItemProperty $entry.PSPath).InstalledDirectory}
     }
-    if (!$Preview -and (!$EngineRoot -or !(Test-Path -LiteralPath (Join-Path $EngineRoot 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe')))) {
+    if (!$EngineRoot -or !(Test-Path -LiteralPath (Join-Path $EngineRoot 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'))) {
         throw 'Editor UE5 assente. Specificare -EngineRoot oppure UE_ROOT per compilare il client nativo.'
     }
     npm.cmd run desktop:build
     if ($LASTEXITCODE) {throw 'Build del servizio o degli asset fallita.'}
-    $label=if($Preview){'Anteprima'}else{'Unreal'}
-    $out=Join-Path $root "desktop/dist/SwingGolf-$label-$(Get-Date -Format yyyyMMdd-HHmmss)"
+    $out=Join-Path $root "desktop/dist/SwingGolf-Unreal-$(Get-Date -Format yyyyMMdd-HHmmss)"
     New-Item -ItemType Directory -Path $out | Out-Null
-    if (!$Preview) {
-        $project=Join-Path $root 'desktop/SwingGolf.uproject'
-        $cook=Join-Path $root 'desktop/build_content.py'
-        $marker=Join-Path $root 'desktop/Content/CourseData/ready.txt'
-        & "$EngineRoot/Engine/Build/BatchFiles/Build.bat" SwingGolfEditor Win64 Development "-Project=$project" -WaitMutex
-        if($LASTEXITCODE){throw 'Compilazione del modulo Unreal fallita.'}
-        $start=[DateTime]::UtcNow
-        & "$EngineRoot/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" $project "-ExecutePythonScript=$cook" -unattended -nosplash -stdout
-        # The marker is written as the import script's last step. UE 5.8 can crash while tearing down the
-        # process after a clean "Exiting", so the exit code alone does not mean the import failed.
-        if(!(Test-Path $marker) -or (Get-Item $marker).LastWriteTimeUtc -lt $start){throw 'Importazione contenuti Unreal incompleta.'}
-        if($LASTEXITCODE){Write-Warning "L'editor si è chiuso con codice $LASTEXITCODE dopo un'importazione completa."}
-        & "$EngineRoot/Engine/Build/BatchFiles/RunUAT.bat" BuildCookRun "-project=$project" -platform=Win64 -clientconfig=Development -build -cook -stage -pak -prereqs -archive "-archivedirectory=$out" -unattended -utf8output
-        if($LASTEXITCODE -or !(Test-Path "$out/Windows/SwingGolf.exe")){throw 'Packaging Unreal fallito.'}
-    }
+    $project=Join-Path $root 'desktop/SwingGolf.uproject'
+    $cook=Join-Path $root 'desktop/build_content.py'
+    $marker=Join-Path $root 'desktop/Content/CourseData/ready.txt'
+    & "$EngineRoot/Engine/Build/BatchFiles/Build.bat" SwingGolfEditor Win64 Development "-Project=$project" -WaitMutex
+    if($LASTEXITCODE){throw 'Compilazione del modulo Unreal fallita.'}
+    $start=[DateTime]::UtcNow
+    & "$EngineRoot/Engine/Binaries/Win64/UnrealEditor-Cmd.exe" $project "-ExecutePythonScript=$cook" -unattended -nosplash -stdout
+    # The marker is written as the import script's last step. UE 5.8 can crash while tearing down the
+    # process after a clean "Exiting", so the exit code alone does not mean the import failed.
+    if(!(Test-Path $marker) -or (Get-Item $marker).LastWriteTimeUtc -lt $start){throw 'Importazione contenuti Unreal incompleta.'}
+    if($LASTEXITCODE){Write-Warning "L'editor si è chiuso con codice $LASTEXITCODE dopo un'importazione completa."}
+    & "$EngineRoot/Engine/Build/BatchFiles/RunUAT.bat" BuildCookRun "-project=$project" -platform=Win64 -clientconfig=Development -build -cook -stage -pak -prereqs -archive "-archivedirectory=$out" -unattended -utf8output
+    if($LASTEXITCODE -or !(Test-Path "$out/Windows/SwingGolf.exe")){throw 'Packaging Unreal fallito.'}
     $dirs=@('server/src','shared','game/src','game/dist','node_modules/ws','node_modules/three','node_modules/1eurofilter')
     foreach($d in $dirs){
         $dest=Join-Path $out $d

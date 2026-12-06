@@ -15,7 +15,6 @@ class ClubPose {
 }
 
 export class DisplayWorld extends CameraRig {
-  courseMesh = null;
   golfer = new ClubPose();
   balls: DisplayFrame['balls'] = [];
   aim: Point[] = [];

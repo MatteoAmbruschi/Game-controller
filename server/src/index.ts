@@ -1,6 +1,7 @@
-// Server del gioco: UDP dai telefoni -> WebSocket verso i display (browser PC / TV).
-// Uso:  node server/src/index.ts          (dev, Vite con HMR)
-//       node server/src/index.ts --prod   (serve la build in game/dist)
+// Servizio di partita: UDP dai telefoni -> logica del gioco -> frame per il client Unreal (ws /display),
+// più la pagina dell'HUD che il client sovrappone alla scena. Di solito lo avvia scripts/play-desktop.mjs.
+// Uso:  node server/src/index.ts [--pilot]          (dev, HUD servito da Vite con HMR)
+//       node server/src/index.ts --prod [--pilot]   (serve la build in game/dist)
 import http from 'node:http';
 import os from 'node:os';
 import fs from 'node:fs';
@@ -117,7 +118,7 @@ async function main() {
   server.on('upgrade', (req, socket, head) => {
     if (req.url === '/ws') {
       wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
-    } else if (PROD && !(process.argv.includes('--desktop') && req.url === '/display')) {
+    } else if (PROD && req.url !== '/display') {
       socket.destroy();
     } // in dev l'upgrade HMR lo gestisce Vite
   });
@@ -158,15 +159,13 @@ async function main() {
   });
   udp.on('change', () => broadcastJson({ t: 'controllers', list: udp.list() }));
 
-  if (process.argv.includes('--desktop')) {
-    const { startDisplay } = await import('./display.ts');
-    startDisplay(server, path.join(process.env.LOCALAPPDATA ?? os.tmpdir(), 'SwingGolf-quality.txt'));
-  }
+  const { startDisplay } = await import('./display.ts');
+  startDisplay(server, path.join(process.env.LOCALAPPDATA ?? os.tmpdir(), 'SwingGolf-quality.txt'));
   server.listen(httpPort, '0.0.0.0', () => {
     console.log('');
     console.log(`  Swing server ${PROD ? '(prod)' : '(dev)'}  —  UDP controller :${udpPort}`);
-    console.log(`  PC:   http://localhost:${httpPort}${process.argv.includes('--desktop') ? '/?desktop' : ''}`);
-    for (const u of lanUrls()) console.log(`  TV:   ${u}        APK: ${u}/controller.apk`);
+    console.log(`  HUD:  http://localhost:${httpPort}/`);
+    for (const u of lanUrls()) console.log(`  APK per il telefono: ${u}/controller.apk`);
     console.log(`  Debug sensori: http://localhost:${httpPort}/debug.html`);
     console.log('');
   });

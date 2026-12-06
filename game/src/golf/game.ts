@@ -10,7 +10,7 @@ import { CLUBS, PUTTER, ballSpeedFor, type Club } from './clubs.ts';
 import { Course, SURFACE_NAMES, S_BUNKER, S_DEEP, S_FRINGE, S_GREEN, S_ROUGH, S_TEE } from './course.ts';
 import { HOLES } from './holes.ts';
 import { BallSim, DT, estimateCarry } from './physics.ts';
-import type { World } from './world.ts';
+import type { CameraRig } from './camera.ts';
 import type { Hud } from './hud.ts';
 import type { Sfx } from './audio.ts';
 import { type QualityPref } from '../quality.ts';
@@ -48,10 +48,22 @@ function shotShape(startDeg: number, curveDeg: number, putter: boolean, sweet: b
   return `${st} · curva a ${side(curveDeg)}`;
 }
 
-type WorldView = Pick<World, 'setBall' | 'clearBalls' | 'clearTrail' | 'pushTrail' | 'setAim' | 'loadCourse' |
-  'camAddress' | 'camFollow' | 'camLookAt' | 'camOverhead' | 'snap' | 'camRate' | 'camera'> & {
-  golfer: Pick<World['golfer'], 'pose' | 'place' | 'setPutter' | 'setColor'> & { group: {visible: boolean} };
-  courseMesh: { texCanvas: HTMLCanvasElement } | null;
+type V3 = { x: number; y: number; z: number };
+/** Ciò che la partita comanda alla scena: nel servizio lo implementa DisplayWorld, che lo inoltra al client Unreal. */
+type WorldView = Pick<CameraRig, 'camAddress' | 'camFollow' | 'camLookAt' | 'camOverhead' | 'snap' | 'camRate' | 'camera'> & {
+  setBall(player: number, color: number, p: V3 | null, showMarker: boolean): void;
+  clearBalls(): void;
+  clearTrail(): void;
+  pushTrail(p: V3): void;
+  setAim(ball: V3 | null, yaw: number, length: number, ringAt: number | null): void;
+  loadCourse(course: Course): void;
+  golfer: {
+    pose(angle: number, twist: number): void;
+    place(x: number, y: number, z: number, yaw: number): void;
+    setPutter(putter: boolean): void;
+    setColor(color: number): void;
+    group: { visible: boolean };
+  };
 };
 export type GameHud = Pick<Hud, keyof Hud>;
 export type GameAudio = Pick<Sfx, 'ready' | 'musicOn' | 'setAmbience' | 'setMusic' | 'toggleMusic' |
@@ -75,7 +87,7 @@ export class Game {
   private dets = new Map<number, SwingDetector>();
   /** posa smussata (filtro 1€) per la grafica, una per controller */
   private poses = new Map<number, PoseSmoother>();
-  /** ogni colpo col telefono viene salvato in recordings/ (disattivabile con ?rec=0) */
+  /** ogni colpo col telefono viene salvato in recordings/ (disattivabile con --no-record sul servizio) */
   readonly recorder = new SwingRecorder();
   private clubIdx = 0;
   private aimYaw = 0;
@@ -705,7 +717,7 @@ export class Game {
       const carry = club.carry ?? 100;
       this.world.setAim({ x: p.ball.x, y, z: p.ball.z }, this.aimYaw, carry, carry);
     }
-    this.hud.minimap(c, this.world.courseMesh?.texCanvas ?? null, this.ballsForMap(), { x: p.ball.x, z: p.ball.z, yaw: this.aimYaw, len: club.putter ? dist : club.carry ?? 100 });
+    this.hud.minimap(c, null, this.ballsForMap(), { x: p.ball.x, z: p.ball.z, yaw: this.aimYaw, len: club.putter ? dist : club.carry ?? 100 });
   }
 
   private ballsForMap() {
@@ -719,7 +731,7 @@ export class Game {
       const show = !p.holed;
       this.world.setBall(i, p.color, show ? { x: p.ball.x, y: c.height(p.ball.x, p.ball.z) + 0.02135, z: p.ball.z } : null, this.players.length > 1);
     });
-    this.hud.minimap(c, this.world.courseMesh?.texCanvas ?? null, this.ballsForMap(), null);
+    this.hud.minimap(c, null, this.ballsForMap(), null);
   }
 
   private updateHud() {
