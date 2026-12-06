@@ -18,6 +18,23 @@ export const T_WELCOME = 0x10;
 export const T_PING = 0x11;
 export const T_RUMBLE = 0x12;
 export const T_TEXT = 0x13;
+export const T_RUMBLE_FX = 0x14;
+
+/** Capacità annunciate dal telefono nell'HELLO (app ≥ 1.2) */
+export const CAP_RUMBLE_FX = 1;
+
+/** Effetti di vibrazione (RUMBLE_FX): forme d'onda predefinite nell'app, scalate dall'intensità. */
+export const FX_TICK = 1;    // "pronto": click secco
+export const FX_IMPACT = 2;  // impatto: colpo pieno + coda che si smorza
+export const FX_SWEET = 3;   // impatto nel punto dolce: colpo netto e pulito
+export const FX_FAIL = 4;    // acqua / fuori limite: due colpi sordi
+export const FX_SUCCESS = 5; // in buca: tre impulsi crescenti
+export const FX_TURN = 6;    // tocca a te: doppio tocco leggero
+export type RumbleFx = 1 | 2 | 3 | 4 | 5 | 6;
+/** Equivalente semplice (ms, ampiezza) per le app che non supportano RUMBLE_FX */
+export const FX_FALLBACK: Record<RumbleFx, [number, number]> = {
+  1: [30, 120], 2: [110, 230], 3: [70, 255], 4: [250, 180], 5: [350, 220], 6: [40, 150],
+};
 
 /** Dimensione di un campione nel pacchetto SENS: t_ns(i64) + quat(4f) + gyro(3f) + accel(3f) */
 export const SAMPLE_SIZE = 8 + 40;
@@ -101,6 +118,9 @@ export interface ControllerInfo {
   lossPct: number;
   /** latenza stimata telefono->server (ms), via sincronizzazione clock */
   latencyMs: number;
+  /** capacità dell'app (CAP_*) e sua versione (versionCode, 0 = app vecchia) */
+  caps: number;
+  appVersion: number;
 }
 export type ServerMsg =
   | { t: 'controllers'; list: ControllerInfo[] }
@@ -109,4 +129,5 @@ export type ServerMsg =
 /** Messaggi JSON browser -> server */
 export type ClientMsg =
   | { t: 'rumble'; player: number; ms: number; amp: number }
+  | { t: 'fx'; player: number; fx: RumbleFx; intensity: number }
   | { t: 'text'; player: number; text: string };

@@ -73,3 +73,36 @@ export const norm = (a: Vec3): Vec3 => { const l = len(a) || 1; return [a[0] / l
 export const scale = (a: Vec3, s: number): Vec3 => [a[0] * s, a[1] * s, a[2] * s];
 export const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 export const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+
+/** Accelerometro ideale a riposo (m/s², convenzione Android: +g verso l'alto) per un orientamento dispositivo->mondo. */
+export function gravityAccel(q: Quat): Vec3 { return scale(qRotate(qConj(q), [0, 0, 1]), 9.81); }
+
+/** Quaternione minimo che porta il vettore unitario a sul vettore unitario b. */
+export function qFromTo(a: Vec3, b: Vec3): Quat {
+  const c = cross(a, b), d = dot(a, b);
+  if (d < -0.999999) {
+    const ax = Math.abs(a[0]) < 0.9 ? norm(cross(a, [1, 0, 0])) : norm(cross(a, [0, 1, 0]));
+    return [ax[0], ax[1], ax[2], 0];
+  }
+  return qNormalize([c[0], c[1], c[2], 1 + d]);
+}
+
+/** Autovettore del minimo autovalore di una matrice 3x3 simmetrica (metodo di Jacobi). */
+export function minEigenvector(M: number[][]): Vec3 {
+  const A = M.map((r) => [...r]);
+  const V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let it = 0; it < 32; it++) {
+    let p = 0, q = 1;
+    if (Math.abs(A[0][2]) > Math.abs(A[p][q])) { p = 0; q = 2; }
+    if (Math.abs(A[1][2]) > Math.abs(A[p][q])) { p = 1; q = 2; }
+    if (Math.abs(A[p][q]) < 1e-12) break;
+    const th = 0.5 * Math.atan2(2 * A[p][q], A[q][q] - A[p][p]);
+    const c = Math.cos(th), s = Math.sin(th);
+    for (let k = 0; k < 3; k++) { const a = A[k][p], b = A[k][q]; A[k][p] = c * a - s * b; A[k][q] = s * a + c * b; }
+    for (let k = 0; k < 3; k++) { const a = A[p][k], b = A[q][k]; A[p][k] = c * a - s * b; A[q][k] = s * a + c * b; }
+    for (let k = 0; k < 3; k++) { const a = V[k][p], b = V[k][q]; V[k][p] = c * a - s * b; V[k][q] = s * a + c * b; }
+  }
+  let m = 0;
+  for (let i = 1; i < 3; i++) if (A[i][i] < A[m][m]) m = i;
+  return [V[0][m], V[1][m], V[2][m]];
+}

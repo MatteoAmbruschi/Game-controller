@@ -14,6 +14,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const PROD = process.argv.includes('--prod');
 const DIST = path.join(ROOT, 'game', 'dist');
 const APK = path.join(ROOT, 'dist-apk', 'swing-controller.apk');
+const RECORDINGS = path.join(ROOT, 'recordings');
+const MAX_RECORDING = 16 * 1024 * 1024;
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
@@ -39,6 +41,36 @@ function serveApk(res: http.ServerResponse) {
   fs.createReadStream(APK).pipe(res);
 }
 
+/** Registrazioni di swing reali dalla pagina debug: POST salva, GET elenca. */
+function recordingsApi(req: http.IncomingMessage, res: http.ServerResponse) {
+  if (req.method === 'GET') {
+    const list = fs.existsSync(RECORDINGS) ? fs.readdirSync(RECORDINGS).filter((f) => f.endsWith('.json')).sort() : [];
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(list));
+    return;
+  }
+  if (req.method !== 'POST') { res.writeHead(405).end(); return; }
+  const chunks: Buffer[] = [];
+  let size = 0;
+  req.on('data', (c: Buffer) => {
+    size += c.length;
+    if (size > MAX_RECORDING) { res.writeHead(413).end(); req.destroy(); return; }
+    chunks.push(c);
+  });
+  req.on('end', () => {
+    if (res.headersSent) return;
+    let rec: { label?: unknown; samples?: unknown };
+    try { rec = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.writeHead(400).end('JSON non valido'); return; }
+    if (!Array.isArray(rec.samples)) { res.writeHead(400).end('samples mancanti'); return; }
+    fs.mkdirSync(RECORDINGS, { recursive: true });
+    const label = String(rec.label ?? 'swing').toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 40) || 'swing';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const name = `${stamp}-${label}.json`;
+    fs.writeFileSync(path.join(RECORDINGS, name), JSON.stringify(rec));
+    console.log(`[rec] salvato recordings/${name} (${(rec.samples as unknown[]).length} campioni)`);
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ name }));
+  });
+}
+
 function serveStatic(req: http.IncomingMessage, res: http.ServerResponse) {
   const url = decodeURIComponent((req.url ?? '/').split('?')[0]);
   let file = path.normalize(path.join(DIST, url));
@@ -60,6 +92,7 @@ async function main() {
   let viteMw: ((req: http.IncomingMessage, res: http.ServerResponse, next: () => void) => void) | null = null;
   const server = http.createServer((req, res) => {
     if (req.url?.startsWith('/controller.apk')) return serveApk(res);
+    if (req.url?.startsWith('/api/recordings')) return recordingsApi(req, res);
     if (viteMw) return viteMw(req, res, () => res.writeHead(404).end());
     serveStatic(req, res);
   });
@@ -99,6 +132,7 @@ async function main() {
       let m: ClientMsg;
       try { m = JSON.parse(String(data)); } catch { return; }
       if (m.t === 'rumble') udp.rumble(m.player, m.ms, m.amp);
+      else if (m.t === 'fx') udp.fx(m.player, m.fx, m.intensity);
       else if (m.t === 'text') udp.text(m.player, m.text);
     });
     ws.on('close', () => console.log('[ws] display disconnesso'));

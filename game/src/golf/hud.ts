@@ -121,9 +121,9 @@ export class Hud {
   }
   hideBanner() { this.banner.classList.remove('show'); }
 
-  showPower(power: number, faceDeg: number, speedKmh: number, extra = '') {
+  showPower(power: number, shape: string, speedKmh: number, extra = '') {
     const pct = Math.round(power * 100);
-    const face = Math.abs(faceDeg) < 2 ? 'Dritto' : faceDeg > 0 ? `← Sinistra ${faceDeg.toFixed(0)}°` : `Destra ${(-faceDeg).toFixed(0)}° →`;
+    const face = shape;
     this.power.innerHTML = `<div class="bar"><div style="width:${Math.min(100, pct)}%" class="${pct > 100 ? 'over' : ''}"></div></div>
       <div class="row"><b>${pct}%</b><span>${face}</span><span>${speedKmh.toFixed(0)} km/h</span></div>${extra ? `<div class="dim">${extra}</div>` : ''}`;
     this.power.classList.add('show');

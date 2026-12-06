@@ -41,22 +41,58 @@ Il golfista **segue sempre il telefono**: alzi il telefono e la mazza si alza. N
 4. Fai lo swing: backswing (l'indicatore diventa giallo), poi giù veloce. Il colpo parte quando la mazza
    ripassa dalla verticale:
    - la **velocità** dà la potenza, ed è mostrata in tempo reale;
-   - la **rotazione del polso** all'impatto (faccia aperta o chiusa) manda la palla a destra o a sinistra.
+   - la **faccia** (rotazione del polso all'impatto) decide soprattutto dove parte la palla;
+   - la **traiettoria** (se la mazza scende sullo stesso piano del backswing o arriva "da fuori" o "da dentro")
+     insieme alla faccia decide la curva: faccia chiusa rispetto alla traiettoria = curva a sinistra, aperta = a destra.
+     Faccia e traiettoria sono misurate rispetto alla linea di tiro, ricavata dalla direzione del tuo backswing,
+     quindi funziona anche per i mancini;
+   - **punto dolce**: faccia dritta (entro ~4°), traiettoria regolare e potenza tra 90% e 108% → vibrazione speciale.
+   - Non serve passare dalla verticale: il colpo scatta al picco di velocità, anche se il telefono frena prima
+     (è quello che succede quasi sempre: nessuno vuole lanciare il telefono).
 5. Per evitare colpi accidentali, i movimenti piccoli (sotto la soglia di backswing, il pallino sull'arco),
    il telefono tenuto quasi orizzontale (oltre 70°) o una pausa lunga a metà swing non tirano.
 6. **◀ ▶** per mirare, **▲ ▼** per cambiare mazza, **B** per la vista dall'alto, **A** tenuto durante il volo
    per accelerare.
 
-La potenza piena si adatta al fondo scala del giroscopio: sul Mi Note 10 Lite (17,4 rad/s) il 100% vale circa 14,8 rad/s.
-Le soglie sono in `game/src/input/swing.ts` (`FULL_SWING`, `PUTT_SWING`) e si cambiano senza ricompilare l'app.
+Taratura sugli swing reali (33 colpi registrati col Mi Note 10 Lite): il 100% vale **22 rad/s** di picco per lo
+swing pieno e **8 rad/s** per il putt. Il giroscopio di questo telefono dichiara 17,45 rad/s ma in realtà satura a
+**20,02**: il livello vero viene appreso dai dati (il valore a cui il segnale resta incollato). Quasi tutti gli
+swing pieni saturano: in quel caso la velocità si stima dalla velocità media del downswing (angolo / durata,
+non satura mai) × 1,4, il rapporto picco/media misurato sugli swing non saturi. Le soglie sono in
+`game/src/input/swing.ts` (`FULL_SWING`, `PUTT_SWING`) e si cambiano senza ricompilare l'app.
+
+### Precisione del controller: come funziona
+- **Orientamento** (`game/src/input/ahrs.ts`): filtro ispirato a [x-io Fusion](https://github.com/xioTechnologies/Fusion)
+  (MIT) su giroscopio a 400 Hz e accelerometro. Prevede la **reiezione delle accelerazioni**: durante lo swing la
+  forza centripeta non falsa la verticale. Corregge anche l'**offset** residuo del giroscopio nei momenti di
+  immobilità, quindi niente deriva.
+- **Saturazione**: quando un asse è al fondo scala il valore viene estrapolato dal tratto precedente, in modo
+  prudente (al massimo +25%). Verificato confrontando l'inclinazione finale con l'accelerometro: negli swing reali
+  il picco supera di poco il fondo scala.
+- **Faccia**: rotazione attorno all'asta *vera*, cioè la direzione perpendicolare a tutte le rotazioni dello swing
+  (autovettore minimo di Σ ωωᵀ), non all'asta ipotizzata dall'impugnatura (che sui dati reali sbagliava di 20–90°).
+  Se il tratto più veloce resta a lungo al fondo scala, la faccia è meno affidabile: nel gioco conta meno e si
+  aggiunge un po' di dispersione (come nel golf: swing troppo forzato = meno controllo).
+- **Grafica fluida**: il golfista usa il [filtro 1€](https://gery.casiez.net/1euro/) (libreria `1eurofilter`, BSD-3).
+  È fermo all'address e senza ritardo percepibile durante lo swing. Il rilevamento usa i dati grezzi.
+- **Vibrazioni** (app ≥ 1.2): effetti diversi per pronto, tocca a te, impatto (più forte con la potenza),
+  punto dolce, in buca, acqua/fuori limite. Con l'app 1.1 il server manda una vibrazione semplice equivalente.
 
 Senza telefono: tieni premuto il mouse, trascina in giù (backswing) e poi in su veloce.
 
 ## Strumenti
 - `http://localhost:8080/debug.html`: grafici live del giroscopio, Hz, intervallo mediano/p99,
   RTT, latenza telefono→server, pacchetti persi, ed esito di ogni swing (velocità, faccia, tempo).
+- **Registrare swing reali**: con `/debug.html` aperto ogni swing del telefono viene salvato in `recordings/`
+  (da 1,5 s prima del backswing a 0,8 s dopo l'impatto). Il pulsante "Salva ultimi 12 s" registra a mano.
+- **Ogni colpo giocato col telefono** viene salvato in `recordings/` anche dal gioco (`?rec=0` per disattivare).
+- `npm run replay [file…]`: ripassa le registrazioni nel rilevatore attuale e le confronta con il risultato avuto
+  in gioco (velocità di picco e media, potenza, faccia, traiettoria, saturazione). I putt (`…-p.json`) usano il
+  profilo putter.
+- `node scripts/trace.ts recordings/<file>.json`: traccia campione per campione (fase, angolo, velocità).
+- `tests/real-swings.test.ts`: regressione su 9 swing reali (in `tests/fixtures/swings/`).
 - `npm run sim`: telefono simulato via UDP, con uno swing ogni 6 s.
-- `npm test`: test unitari (protocollo, dedup, rilevatore di swing, fisica).
+- `npm test`: test unitari (protocollo, dedup, AHRS e saturazione, rilevatore di swing, fisica).
 - `node scripts/e2e.mjs <cartella> [secondi] [url]`: partita automatica in Chrome headless con screenshot.
 - Grafica: sul titolo con ▲▼ (`auto`/`low`/`medium`/`high`), oppure `?q=low` nell'URL.
   `auto` scende a `low` se gli fps restano sotto 40.

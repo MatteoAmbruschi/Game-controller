@@ -16,11 +16,14 @@
   .stat span { color: #889; font-size: 12px; }
   canvas { width: 100%; height: 160px; background: #0b0d10; border-radius: 6px; display: block; margin-top: 6px; }
   .log { font-family: ui-monospace, monospace; font-size: 12px; white-space: pre; color: #9c9; max-height: 200px; overflow: auto; }
+  button { margin-top: 8px; background: #2a3140; color: #dde; border: 1px solid #3a4352; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  .dim { color: #889; }
   .legend i { display: inline-block; width: 10px; height: 10px; margin: 0 4px 0 12px; border-radius: 2px; }
 </style>
 </head>
 <body>
-<header><h1>Debug sensori</h1><span id="conn">WS…</span><span>Nessun telefono? Trascina col mouse per simulare uno swing.</span></header>
+<header><h1>Debug sensori</h1><span id="conn">WS…</span><span>Nessun telefono? Trascina col mouse per simulare uno swing.</span>
+  <label><input type="checkbox" id="autorec" checked /> registra ogni swing in <code>recordings/</code></label><span id="recinfo" class="dim"></span></header>
 <div id="pads"></div>
 <script type="module" src="/src/debug.ts"></script>
 </body>

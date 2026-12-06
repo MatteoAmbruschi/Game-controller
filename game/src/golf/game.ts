@@ -1,7 +1,11 @@
 // Logica di gioco: menu, turni, colpi, penalità, punteggi.
-import { BTN_A, BTN_B, BTN_DOWN, BTN_LEFT, BTN_PLUS, BTN_RIGHT, BTN_UP } from '../../../shared/protocol.ts';
+import {
+  BTN_A, BTN_B, BTN_DOWN, BTN_LEFT, BTN_PLUS, BTN_RIGHT, BTN_UP, FX_FAIL, FX_IMPACT, FX_SUCCESS, FX_SWEET, FX_TICK, FX_TURN,
+} from '../../../shared/protocol.ts';
 import { type ControllerHub, KEYBOARD_PLAYER, type Pad } from '../net/controller.ts';
 import { FULL_SWING, PUTT_SWING, SwingDetector, type SwingResult } from '../input/swing.ts';
+import { PoseSmoother } from '../input/smooth.ts';
+import { SwingRecorder } from '../input/recorder.ts';
 import { CLUBS, PUTTER, ballSpeedFor, type Club } from './clubs.ts';
 import { Course, SURFACE_NAMES, S_BUNKER, S_DEEP, S_FRINGE, S_GREEN, S_ROUGH, S_TEE } from './course.ts';
 import { HOLES } from './holes.ts';
@@ -31,6 +35,17 @@ interface Player {
 
 for (const c of CLUBS) if (!c.putter) c.carry = estimateCarry(c.maxSpeed, c.launch, c.spin);
 
+const fmtDeg = (d: number) => `${d >= 0 ? '+' : ''}${d.toFixed(1)}°`;
+
+/** descrizione del colpo (+ = sinistra): direzione di partenza e curva */
+function shotShape(startDeg: number, curveDeg: number, putter: boolean, sweet: boolean): string {
+  if (sweet) return 'Punto dolce!';
+  const side = (d: number) => (d > 0 ? 'sinistra' : 'destra');
+  const st = Math.abs(startDeg) < 1.5 ? 'Dritto' : `Parte a ${side(startDeg)}`;
+  if (putter || Math.abs(curveDeg) < 1.5) return st;
+  return `${st} · curva a ${side(curveDeg)}`;
+}
+
 export class Game {
   state: State = 'title';
   private hub: ControllerHub;
@@ -45,6 +60,10 @@ export class Game {
   private sim: BallSim | null = null;
   /** un rilevatore per controller: l'orientamento resta continuo tra un turno e l'altro */
   private dets = new Map<number, SwingDetector>();
+  /** posa smussata (filtro 1€) per la grafica, una per controller */
+  private poses = new Map<number, PoseSmoother>();
+  /** ogni colpo col telefono viene salvato in recordings/ (disattivabile con ?rec=0) */
+  readonly recorder = new SwingRecorder();
   private clubIdx = 0;
   private aimYaw = 0;
   private aimHeld = 0;
@@ -66,8 +85,10 @@ export class Game {
     // tutti i campioni vanno subito al rilevatore del proprio controller (anche fuori turno)
     hub.onSamples((pad, samples) => {
       const det = this.detFor(pad.player);
+      let pose = this.poses.get(pad.player);
+      if (!pose) { pose = new PoseSmoother(); this.poses.set(pad.player, pose); }
       if (pad.info) det.gyroMaxRange = pad.info.gyroMaxRange;
-      for (const s of samples) det.feed(s);
+      for (const s of samples) { this.recorder.push(pad.player, s); det.feed(s); pose.update(det, s.t); }
     });
     hub.onList(() => { if (this.state === 'title') this.showTitle(); });
     this.showTitle();
@@ -83,12 +104,16 @@ export class Game {
         if (!mine()) return;
         this.hud.setHint('PRONTO — fai lo swing!');
         this.hub.text(padId, 'PRONTO: fai lo swing!');
-        this.hub.rumble(padId, 30, 120);
+        this.hub.fx(padId, FX_TICK, 0.6);
       },
       unready: () => { if (mine()) this.readyHint(); },
-      backswing: () => { if (mine()) this.hud.setHint(''); },
-      cancel: () => { if (mine()) this.readyHint(); },
-      impact: (r) => { if (mine()) this.onImpact(r); },
+      backswing: () => { if (mine()) { this.hud.setHint(''); this.recorder.markBackswing(padId); } },
+      cancel: (why) => { if (mine()) { this.readyHint(); this.recordSwing(padId, 'annullato', { cancel: why }); } },
+      impact: (r) => {
+        if (!mine()) return;
+        this.recordSwing(padId, `impatto-${this.club().id}`, { ...r, club: this.club().id });
+        this.onImpact(r);
+      },
     };
     this.dets.set(padId, d);
     return d;
@@ -104,6 +129,18 @@ export class Game {
   }
 
   private get det(): SwingDetector { return this.detFor(this.activePadId()); }
+
+  private recordSwing(padId: number, label: string, result: unknown) {
+    const pad = this.hub.pads.get(padId);
+    if (pad) this.recorder.saveSwing(pad, this.detFor(padId).gyroMaxRange, label, result);
+  }
+
+  /** il golfista segue il telefono (posa smussata col filtro 1€) */
+  private poseGolfer() {
+    const pose = this.poses.get(this.activePadId());
+    if (pose) this.world.golfer.pose(pose.angle, pose.twist);
+    else this.world.golfer.pose(this.det.displayAngle, this.det.displayTwist);
+  }
 
   private readyHint() {
     const putter = !!this.club().putter;
@@ -242,7 +279,7 @@ export class Game {
     this.placeGolfer(true);
     this.readyHint();
     for (const o of this.players) if (o !== p) this.hub.text(o.padId, `Tocca a ${p.name}`);
-    this.hub.rumble(p.padId, 40, 160);
+    this.hub.fx(p.padId, FX_TURN, 0.7);
     this.updateBalls();
     this.updateHud();
   }
@@ -288,10 +325,18 @@ export class Game {
       extraFace = (Math.random() - 0.5) * (power - 1) * 0.25;
       power = Math.min(1.15, 1 + (power - 1) * 0.35);
     }
-    // faccia: piccola zona morta e assistenza (un telefono non è una mazza)
-    const dead = (club.putter ? 1 : 2) * (Math.PI / 180);
-    let face = Math.sign(r.faceAngle) * Math.max(0, Math.abs(r.faceAngle) - dead) * (club.putter ? 0.5 : 0.75) + extraFace;
-    face = Math.max(-0.35, Math.min(0.35, face));
+    // faccia e traiettoria: zona morta e assistenza (un telefono non è una mazza). Tarate sugli swing reali:
+    // la faccia misurata ha un rumore di qualche grado; la traiettoria è rumorosa, quindi pesa poco.
+    // Con saturazione lunga (swing troppo violento) la faccia conta meno e si aggiunge dispersione.
+    const dead = (club.putter ? 1.5 : 3) * (Math.PI / 180);
+    const assist = (x: number, k: number) => Math.sign(x) * Math.max(0, Math.abs(x) - dead) * k;
+    const rel = r.faceReliability ?? 1;
+    const scatter = (Math.random() - 0.5) * (1 - rel) * 0.12;
+    const face = Math.max(-0.3, Math.min(0.3, assist(r.faceAngle, club.putter ? 0.5 : 0.55) * rel + scatter + extraFace));
+    const path = club.putter ? 0 : Math.max(-0.1, Math.min(0.1, assist(r.pathAngle, 0.25)));
+    // leggi di volo: la partenza la decide soprattutto la faccia, la curva la differenza faccia - traiettoria
+    const start = club.putter ? face : 0.8 * face + 0.2 * path;
+    const curve = club.putter ? 0 : face - path;
 
     let lieMul = 1, spinMul = 1;
     if (!club.putter) {
@@ -307,10 +352,10 @@ export class Game {
     sim.place(p.ball.x, p.ball.z);
     sim.launch({
       speed,
-      yaw: this.aimYaw - face * 0.65,
+      yaw: this.aimYaw - start * 0.65,
       launchDeg: club.launch * (lie === S_DEEP ? 1.15 : 1),
       backspinRpm: club.spin * (speed / club.maxSpeed) * spinMul,
-      spinTilt: club.putter ? 0 : Math.max(-0.6, Math.min(0.6, face * 1.3)),
+      spinTilt: club.putter ? 0 : Math.max(-0.6, Math.min(0.6, curve * 1.3)),
     });
     this.det.arm(false);
     this.world.clearTrail();
@@ -319,19 +364,24 @@ export class Game {
     this.stateT = 0;
     this.acc = 0;
     const p1 = Math.min(1, power);
-    this.hub.rumble(p.padId, Math.round(40 + 90 * p1), Math.round(110 + 145 * p1));
+    const deg = 180 / Math.PI;
+    // punto dolce: faccia dritta (entro il rumore di misura), swing pieno ma non forzato
+    const sweet = !club.putter && (r.faceReliability ?? 1) >= 0.8 && Math.abs(r.faceAngle * deg) < 4 && Math.abs(r.pathAngle * deg) < 8 && r.power > 0.9 && r.power < 1.08;
+    if (sweet) this.hub.fx(p.padId, FX_SWEET, 1);
+    else this.hub.fx(p.padId, FX_IMPACT, club.putter ? 0.15 + 0.45 * p1 : 0.3 + 0.7 * p1);
     if (club.putter) this.sfx.putt(p1); else this.sfx.hit(p1);
     this.hud.setHint('');
     this.hud.setShotPower(r.power);
-    this.hud.showPower(r.power, (face * 180) / Math.PI, speed * 3.6,
-      `${club.name} · backswing ${(r.backswing * 57.3).toFixed(0)}° · tempo ${r.backswingMs.toFixed(0)}/${r.downswingMs.toFixed(0)} ms${r.saturated ? ' · sensore saturato' : ''}`);
+    this.hud.showPower(r.power, shotShape(start * deg, curve * deg, !!club.putter, sweet), speed * 3.6,
+      `${club.name} · backswing ${(r.backswing * deg).toFixed(0)}° · tempo ${r.tempo.toFixed(1)}:1` +
+      `${club.putter ? '' : ` · faccia ${fmtDeg(r.faceAngle * deg)} · traiettoria ${fmtDeg(r.pathAngle * deg)}`}${r.saturated ? ' · oltre il fondo scala' : ''}`);
   }
 
   private finishShot() {
     const c = this.course!, p = this.cur(), sim = this.sim!;
     const shotLen = Math.hypot(sim.pos.x - this.shotStart.x, sim.pos.z - this.shotStart.z);
     let msg = '';
-    let rumble = 0;
+    let rumble: 0 | typeof FX_SUCCESS | typeof FX_FAIL = 0;
     switch (sim.state) {
       case 'holed': {
         p.holed = true;
@@ -342,7 +392,7 @@ export class Game {
         this.sfx.cup();
         this.sfx.applause(diff < 0 || p.strokes === 1 ? 1.5 : diff === 0 ? 1 : 0.4);
         if (diff < 0 || p.strokes === 1) this.sfx.fanfare();
-        rumble = 300;
+        rumble = FX_SUCCESS;
         break;
       }
       case 'water': {
@@ -350,14 +400,14 @@ export class Game {
         p.ball = sim.waterDrop();
         msg = 'Acqua! +1 colpo';
         this.sfx.splash();
-        rumble = 150;
+        rumble = FX_FAIL;
         break;
       }
       case 'ob': {
         p.strokes++;
         p.ball = { ...p.prevBall };
         msg = 'Fuori limite! +1 colpo';
-        rumble = 150;
+        rumble = FX_FAIL;
         break;
       }
       default: {
@@ -372,7 +422,7 @@ export class Game {
       p.holed = true;
       msg += '<small>Palla raccolta</small>';
     }
-    if (rumble) this.hub.rumble(p.padId, rumble, 200);
+    if (rumble) this.hub.fx(p.padId, rumble, 1);
     this.resultText = msg;
     this.hud.showBanner(`<div class="res">${msg}</div>`, 2600);
     this.state = 'result';
@@ -510,7 +560,7 @@ export class Game {
           this.placeGolfer(false);
           this.updateHud();
         } else this.aimHeld = 0;
-        this.world.golfer.pose(this.det.displayAngle, this.det.displayTwist);
+        this.poseGolfer();
         this.hud.swingGauge(this.det, this.club().putter ? PUTT_SWING : FULL_SWING);
         this.updateAimVisual();
         break;
@@ -526,7 +576,7 @@ export class Game {
         this.world.camFollow(sim.pos, sim.vel, sim.state === 'roll');
         this.world.setBall(this.current, this.cur().color, sim.state === 'holed' ? null : sim.pos, false);
         // il golfista continua a seguire il telefono (follow-through reale)
-        this.world.golfer.pose(this.det.displayAngle, this.det.displayTwist);
+        this.poseGolfer();
         if (this.stateT < 1.6) this.hud.swingGauge(this.det, this.club().putter ? PUTT_SWING : FULL_SWING);
         else { this.world.golfer.group.visible = false; this.hud.hideGauge(); }
         if (!sim.moving) this.finishShot();

@@ -1,7 +1,7 @@
 // Rilevatore di swing "sempre collegato": nessun pulsante da tenere premuto.
 //
-// Orientamento: integrazione del giroscopio (400 Hz) corretta lentamente verso il
-// GAME_ROTATION_VECTOR quando il telefono è quasi fermo (filtro complementare).
+// Orientamento: filtro AHRS (ahrs.ts, ispirato a x-io Fusion) su giroscopio 400 Hz + accelerometro,
+// con reiezione delle accelerazioni, correzione dell'offset e ricostruzione della saturazione.
 // L'"asta" è l'asse lungo del telefono: l'angolo θ tra asta e verticale-giù
 // è l'angolo della mazza, mostrato SEMPRE dal golfista a schermo.
 //
@@ -10,12 +10,28 @@
 //   READY     asta verso terra e ferma ~0,2 s -> riferimento d'address (vibrazione breve)
 //   BACKSWING θ supera la soglia
 //   DOWNSWING θ diminuisce velocemente dopo un backswing sufficiente
-//   IMPATTO   minimo di θ (l'asta ripassa dalla verticale): velocità = velocità angolare dell'asta
+//   IMPATTO   minimo di θ (l'asta ripassa dalla verticale): velocità = velocità angolare dell'asta,
+//             faccia e traiettoria misurate rispetto alla linea di tiro (ricavata dal backswing)
 //   FOLLOW    follow-through, poi si torna a IDLE/READY
 // Tutti i tempi sono quelli del sensore del telefono: il jitter di rete non altera la misura.
 import type { Sample } from '../../../shared/protocol.ts';
+import { Ahrs } from './ahrs.ts';
+
+/**
+ * Affidabilità della faccia: la chiusura della faccia avviene nel tratto più veloce; se resta a lungo
+ * al fondo scala non si misura bene (sugli swing reali: ok fino a ~40 ms, spesso sbagliata oltre 80 ms).
+ */
+export const faceReliability = (satMs: number) => Math.max(0.2, Math.min(1, 1 - (satMs - 40) / 60));
+
+/** impatto quando, dopo il picco, la velocità scende sotto questa frazione (≈20 ms dopo il picco) */
+const BRAKE_RATIO = 0.8;
+
+/** rapporto picco / velocità media del downswing negli swing pieni reali non saturi */
+const PEAK_PER_AVG = 1.4;
+
+const addScaled = (a: Vec3, b: Vec3, k: number): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
 import {
-  type Quat, type Vec3, cross, len, qConj, qIdentity, qIntegrateBody, qMul, qNormalize, qRotate, qTwistAngle,
+  type Quat, type Vec3, dot, len, minEigenvector, qConj, qIdentity, qMul, qRotate, qTwistAngle,
 } from './quat.ts';
 
 export type SwingPhase = 'idle' | 'ready' | 'backswing' | 'downswing' | 'follow';
@@ -35,14 +51,26 @@ export interface SwingProfile {
   readyTilt: number;
 }
 
-export const FULL_SWING: SwingProfile = { minBackswing: 0.7, downThreshold: 4, fullSpeed: 20, stillThreshold: 0.6, stillMs: 200, readyTilt: 0.6 };
-export const PUTT_SWING: SwingProfile = { minBackswing: 0.07, downThreshold: 0.35, fullSpeed: 4, stillThreshold: 0.15, stillMs: 250, readyTilt: 0.6 };
+// fullSpeed tarati sugli swing reali (Mi Note 10 Lite, 33 colpi): swing pieno deciso ≈ 22 rad/s di picco,
+// putt lungo ≈ 8 rad/s. Si ritarano con npm run replay sulle registrazioni in recordings/.
+export const FULL_SWING: SwingProfile = { minBackswing: 0.7, downThreshold: 4, fullSpeed: 22, stillThreshold: 0.6, stillMs: 200, readyTilt: 0.6 };
+export const PUTT_SWING: SwingProfile = { minBackswing: 0.07, downThreshold: 0.35, fullSpeed: 8, stillThreshold: 0.15, stillMs: 250, readyTilt: 0.6 };
 
 export interface SwingResult {
   speed: number;
   power: number;
-  /** rotazione della faccia attorno all'asta all'impatto (rad), + = faccia verso sinistra */
+  /** direzione della faccia all'impatto rispetto alla linea di tiro (rad), + = verso sinistra */
   faceAngle: number;
+  /** traiettoria della testa all'impatto rispetto alla linea di tiro (rad), + = verso sinistra (da fuori a dentro) */
+  pathAngle: number;
+  /** rapporto backswing/downswing (i professionisti stanno attorno a 3) */
+  tempo: number;
+  /** velocità media del downswing: angolo percorso / durata (rad/s), non risente della saturazione */
+  avgSpeed: number;
+  /** tempo passato al fondo scala durante il downswing (ms): oltre ~40 ms la faccia è meno affidabile */
+  saturatedMs: number;
+  /** affidabilità della faccia 0..1 (1 = nessuna saturazione rilevante) */
+  faceReliability: number;
   backswing: number;
   backswingMs: number;
   downswingMs: number;
@@ -72,8 +100,11 @@ export class SwingDetector {
   profile: SwingProfile = FULL_SWING;
   /** se false segue il movimento (golfista a schermo) ma non genera colpi */
   armed = false;
-  gyroMaxRange = 34.9;
   events: SwingEvents = {};
+  /** filtro d'orientamento */
+  readonly ahrs = new Ahrs();
+  get gyroMaxRange() { return this.ahrs.gyroRange; }
+  set gyroMaxRange(v: number) { this.ahrs.gyroRange = v; }
 
   phase: SwingPhase = 'idle';
   /** angolo della mazza: + = backswing, - = follow-through (rad) */
@@ -91,7 +122,7 @@ export class SwingDetector {
 
   private lastT = -1;
   private q: Quat = qIdentity();
-  private hasQ = false;
+  private prevQ: Quat = qIdentity();
   private qAddr: Quat = qIdentity();
   private sDev: Vec3 = [0, -1, 0]; // asta in coordinate del telefono (verso terra)
   private theta = 0;
@@ -102,12 +133,28 @@ export class SwingDetector {
   private tDown = 0;
   private tFollow = 0;
   private prevTheta = 0;
-  private prevSpeed = 0;
-  private prevTwist = 0;
+  private peakSpeed = 0;
+  private peakTwist = 0;
+  private satMs = 0;
+  private downMaxAbs: Vec3 = [0, 0, 0];
   private saturated = false;
+  /** asse di rotazione (mondo, integrato) del backswing e della parte non satura del downswing */
+  private backAxis: Vec3 = [0, 0, 0];
+  private downAxis: Vec3 = [0, 0, 0];
+  /** asse del backswing nel frame del telefono (integrato) */
+  private backAxisDev: Vec3 = [0, 0, 0];
+  /** Σ ω ωᵀ dt (frame telefono, solo campioni non saturi): il suo autovettore minimo è l'asta vera */
+  private wCov: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  private w: Vec3 = [0, 0, 0];
+  private prevW: Vec3 = [0, 0, 0];
+  /** impatto avvenuto in saturazione: si attende la stima del picco (max 60 ms) */
+  private pending: { r: SwingResult; tDown: number; until: number } | null = null;
 
-  /** velocità per il 100%: non oltre l'85% del fondo scala del giroscopio (es. Mi Note 10 Lite: 17,4 rad/s) */
-  get fullSpeed(): number { return Math.min(this.profile.fullSpeed, this.gyroMaxRange * 0.85); }
+  /**
+   * velocità per il 100%. Oltre il fondo scala la velocità è stimata (vedi flushPending), quindi il 100%
+   * può stare sopra il fondo scala, ma non troppo (con sensori molto limitati la stima è debole).
+   */
+  get fullSpeed(): number { return Math.min(this.profile.fullSpeed, this.ahrs.effectiveRange * 1.6); }
 
   setProfile(p: SwingProfile) {
     this.profile = p;
@@ -122,6 +169,7 @@ export class SwingDetector {
   reset() { this.toIdle(false); }
 
   private toIdle(notify: boolean) {
+    if (this.pending) this.flushPending();
     const was = this.phase;
     this.phase = 'idle';
     this.stillSince = -1;
@@ -130,36 +178,24 @@ export class SwingDetector {
     if (notify && was !== 'idle') this.events.unready?.();
   }
 
-  /** Orientamento stimato (dispositivo -> mondo, z verso l'alto). */
-  private updateOrientation(s: Sample, w: Vec3, wMag: number, dt: number) {
-    let g: Quat = [s.qx, s.qy, s.qz, s.qw];
-    if (!Number.isFinite(g[3]) || Math.hypot(g[0], g[1], g[2], g[3]) < 0.5) g = this.hasQ ? this.q : qIdentity();
-    g = qNormalize(g);
-    if (!this.hasQ) { this.q = g; this.hasQ = true; return; }
-    this.q = qIntegrateBody(this.q, w, dt);
-    // correzione verso il rotation vector solo a bassa velocità (in volo il giroscopio è più affidabile)
-    // durante uno swing solo giroscopio: il rotation vector è in ritardo e altererebbe l'angolo
-    const swinging = this.phase === 'backswing' || this.phase === 'downswing' || this.phase === 'follow';
-    const alpha = swinging ? 0 : wMag < 1 ? 0.03 : wMag < 3 ? 0.006 : 0;
-    if (alpha > 0) {
-      if (this.q[0] * g[0] + this.q[1] * g[1] + this.q[2] * g[2] + this.q[3] * g[3] < 0) g = [-g[0], -g[1], -g[2], -g[3]];
-      this.q = qNormalize([
-        this.q[0] + (g[0] - this.q[0]) * alpha, this.q[1] + (g[1] - this.q[1]) * alpha,
-        this.q[2] + (g[2] - this.q[2]) * alpha, this.q[3] + (g[3] - this.q[3]) * alpha,
-      ]);
-    }
-  }
-
   feed(s: Sample) {
     const dt = this.lastT < 0 ? 0 : Math.min(0.05, Math.max(0, (s.t - this.lastT) / 1000));
     this.lastT = s.t;
-    const w: Vec3 = [s.gx, s.gy, s.gz];
-    const wMag = len(w);
     const P = this.profile;
-    this.updateOrientation(s, w, wMag, dt);
+    // durante il downswing/follow solo giroscopio: la forza centripeta falserebbe la verticale
+    this.ahrs.accelEnabled = this.phase !== 'downswing' && this.phase !== 'follow';
+    this.ahrs.update(s, dt);
+    if (!this.ahrs.initialised) return;
+    this.prevQ = this.q;
+    this.q = this.ahrs.q;
+    const w = this.ahrs.w;
+    this.prevW = this.w;
+    this.w = w;
+    const wMag = len(w);
+    if (this.pending && (!this.ahrs.desatBusy || s.t > this.pending.until)) this.flushPending();
 
     // "su" del mondo visto dal telefono
-    const upDev = qRotate(qConj(this.q), [0, 0, 1]);
+    const upDev = this.ahrs.upDevice();
     this.pointingDown = Math.abs(upDev[1]) > COS_MAX_TILT;
 
     // fuori dallo swing l'asta di riferimento è l'asse lungo rivolto a terra
@@ -178,9 +214,11 @@ export class SwingDetector {
     }
     this.prevTheta = this.theta;
     this.theta = theta;
-    this.liveSpeed = len(cross(w, this.sDev));
+    // velocità = modulo della velocità angolare (l'asse dello swing dipende da come si impugna)
+    this.liveSpeed = wMag;
+    const wWorld = qRotate(this.q, w);
     const qRel = qMul(qConj(this.qAddr), this.q);
-    const twist = qTwistAngle(qRel, [-this.sDev[0], -this.sDev[1], -this.sDev[2]]);
+    const twist = qTwistAngle(qRel, this.faceAxis());
 
     switch (this.phase) {
       case 'idle': {
@@ -201,6 +239,9 @@ export class SwingDetector {
           // fermo all'address: il riferimento segue le piccole correzioni
           this.qAddr = this.q;
           this.sDev = [-upDev[0], -upDev[1], -upDev[2]];
+          this.backAxis = [0, 0, 0];
+          this.backAxisDev = [0, 0, 0];
+          this.wCov = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
         }
         if (!this.pointingDown && theta > 1.2) { this.toIdle(true); break; }
         if (theta > Math.max(P.minBackswing * 0.5, 0.05)) {
@@ -217,12 +258,18 @@ export class SwingDetector {
         this.displayAngle = theta;
         this.displayTwist = twist;
         if (theta > this.maxBack) this.maxBack = theta;
+        this.backAxis = addScaled(this.backAxis, wWorld, dt);
+        this.backAxisDev = addScaled(this.backAxisDev, w, dt);
+        this.accumCov(w, dt);
         if (this.thetaRate < -P.downThreshold && this.maxBack >= P.minBackswing) {
+          this.downAxis = [0, 0, 0];
           this.phase = 'downswing';
           this.tDown = s.t;
           this.saturated = false;
-          this.prevSpeed = this.liveSpeed;
-          this.prevTwist = twist;
+          this.peakSpeed = this.liveSpeed;
+          this.peakTwist = twist;
+          this.satMs = 0;
+          this.downMaxAbs = [0, 0, 0];
           this.events.downswing?.();
           break;
         }
@@ -241,28 +288,39 @@ export class SwingDetector {
       case 'downswing': {
         this.displayAngle = theta;
         this.displayTwist = twist;
-        const lim = this.gyroMaxRange * 0.98;
-        if (Math.abs(s.gx) >= lim || Math.abs(s.gy) >= lim || Math.abs(s.gz) >= lim) this.saturated = true;
-        // impatto: il minimo di θ (l'asta smette di scendere e riparte dall'altra parte)
+        if (this.ahrs.saturated) { this.saturated = true; this.satMs += dt * 1000; }
+        for (let i = 0; i < 3; i++) this.downMaxAbs[i] = Math.max(this.downMaxAbs[i], Math.abs(this.ahrs.desat[i].busy ? 0 : w[i]));
+        // il piano del downswing si misura solo dove il giroscopio non è saturo
+        if (!this.ahrs.saturated && !this.ahrs.desatBusy) { this.downAxis = addScaled(this.downAxis, wWorld, dt); this.accumCov(w, dt); }
+        if (this.liveSpeed > this.peakSpeed) { this.peakSpeed = this.liveSpeed; this.peakTwist = twist; }
+        // impatto, il primo di:
+        //  - l'asta ripassa dalla verticale, o θ smette di scendere;
+        //  - il telefono FRENA dopo il picco: nei dati reali quasi nessuno arriva alla verticale,
+        //    il telefono si ferma prima (nessuno vuole lanciarlo). Il colpo è al picco di velocità.
         const bottomed = theta > this.prevTheta && this.prevTheta < 0.9;
         const throughVertical = theta < 0.04;
-        if (bottomed || throughVertical) {
-          const useCur = throughVertical && !bottomed;
-          const speed = Math.max(this.prevSpeed, useCur ? this.liveSpeed : this.prevSpeed);
-          const face = useCur ? twist : this.prevTwist;
+        const braking = !this.ahrs.saturated && this.peakSpeed > P.downThreshold * 1.5 && this.liveSpeed < this.peakSpeed * BRAKE_RATIO;
+        if (bottomed || throughVertical || braking) {
+          const speed = this.peakSpeed;
+          // faccia = rotazione attorno all'asta vera rispetto all'address
+          const face = this.impactFace(this.peakTwist);
+          const path = this.planePath();
+          const downMs = s.t - this.tDown;
           const r: SwingResult = {
-            speed, power: this.saturated ? Math.max(1, speed / this.fullSpeed) : speed / this.fullSpeed, faceAngle: face, backswing: this.maxBack,
-            backswingMs: this.tDown - this.tBack, downswingMs: s.t - this.tDown, saturated: this.saturated,
-            t: useCur ? s.t : s.t - dt * 1000,
+            speed, power: speed / this.fullSpeed, faceAngle: face, pathAngle: path, backswing: this.maxBack,
+            backswingMs: this.tDown - this.tBack, downswingMs: downMs, tempo: downMs > 0 ? (this.tDown - this.tBack) / downMs : 0,
+            avgSpeed: downMs > 0 ? (this.maxBack - Math.max(0, theta)) / (downMs / 1000) : 0,
+            saturated: this.saturated, saturatedMs: this.satMs, faceReliability: faceReliability(this.satMs), t: s.t,
           };
           this.phase = 'follow';
           this.tFollow = s.t;
-          if (this.armed) this.events.impact?.(r);
+          if (this.saturated) {
+            this.pending = { r, tDown: this.tDown, until: s.t + 60 };
+            if (!this.ahrs.desatBusy) this.flushPending();
+          } else if (this.armed) this.events.impact?.(r);
           break;
         }
         if (s.t - this.tDown > 1200) { this.events.cancel?.('lento'); this.toIdle(true); }
-        this.prevSpeed = this.liveSpeed;
-        this.prevTwist = twist;
         break;
       }
 
@@ -276,7 +334,71 @@ export class SwingDetector {
     }
   }
 
+  /**
+   * Impatto in saturazione: il picco vero non si può misurare. Negli swing reali senza saturazione il picco
+   * vale ~1,4 volte la velocità MEDIA del downswing (angolo / durata), che non satura mai: si usa quella,
+   * mai sotto il fondo scala (minimo certo, visto che il sensore era saturo).
+   */
+  private flushPending() {
+    const p = this.pending!;
+    this.pending = null;
+    const speed = Math.max(this.ahrs.effectiveRange, PEAK_PER_AVG * p.r.avgSpeed);
+    const r: SwingResult = { ...p.r, speed, power: speed / this.fullSpeed };
+    if (this.armed) this.events.impact?.(r);
+  }
+
+  /**
+   * Asse attorno a cui si misura la faccia: l'asta (verso le mani) resa perpendicolare all'asse reale
+   * dello swing. Così la rotazione dello swing non viene letta come rotazione della faccia, qualunque
+   * sia l'impugnatura (con il telefono a 30° lo swing gira attorno alla normale dello schermo,
+   * che non è perpendicolare all'asta).
+   */
+  private faceAxis(): Vec3 {
+    const u: Vec3 = [-this.sDev[0], -this.sDev[1], -this.sDev[2]];
+    const n = len(this.backAxisDev);
+    if (n < 0.05) return u;
+    const a: Vec3 = [this.backAxisDev[0] / n, this.backAxisDev[1] / n, this.backAxisDev[2] / n];
+    const k = dot(u, a);
+    const v: Vec3 = [u[0] - a[0] * k, u[1] - a[1] * k, u[2] - a[2] * k];
+    const m = len(v);
+    return m < 0.2 ? u : [v[0] / m, v[1] / m, v[2] / m];
+  }
+
+  private accumCov(w: Vec3, dt: number) {
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) this.wCov[i][j] += w[i] * w[j] * dt;
+  }
+
+  /**
+   * Faccia all'impatto: rotazione attorno all'asta VERA, cioè la direzione perpendicolare a tutte le
+   * rotazioni di backswing e downswing (autovettore minimo di Σ ω ωᵀ). Sugli swing reali l'asta vera
+   * dista 20–90° da quella ipotizzata dall'impugnatura, che faceva leggere lo swing come rotazione della faccia.
+   */
+  private impactFace(fallback: number): number {
+    const tr = this.wCov[0][0] + this.wCov[1][1] + this.wCov[2][2];
+    if (tr < 0.05) return fallback;
+    let u = minEigenvector(this.wCov);
+    const up: Vec3 = [-this.sDev[0], -this.sDev[1], -this.sDev[2]];
+    if (dot(u, up) < 0) u = [-u[0], -u[1], -u[2]];
+    return qTwistAngle(qMul(qConj(this.qAddr), this.q), u);
+  }
+
+  /**
+   * Traiettoria = rotazione (attorno alla verticale) del piano del downswing rispetto a quello del backswing.
+   * + = verso sinistra (da fuori a dentro). Vale per destri e mancini; usa solo dati non saturi.
+   */
+  private planePath(): number {
+    const b = this.backAxis, d = this.downAxis;
+    if (Math.hypot(b[0], b[1]) < 0.05 || Math.hypot(d[0], d[1]) < 0.05) return 0;
+    let p = Math.atan2(d[1], d[0]) - Math.atan2(-b[1], -b[0]);
+    while (p > Math.PI) p -= 2 * Math.PI;
+    while (p < -Math.PI) p += 2 * Math.PI;
+    return p;
+  }
+
   private enterReady(upDev: Vec3, _t: number) {
+    this.backAxis = [0, 0, 0];
+    this.backAxisDev = [0, 0, 0];
+    this.wCov = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
     this.phase = 'ready';
     this.qAddr = this.q;
     this.sDev = [-upDev[0], -upDev[1], -upDev[2]];

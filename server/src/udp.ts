@@ -3,8 +3,8 @@
 import dgram from 'node:dgram';
 import { EventEmitter } from 'node:events';
 import {
-  HEADER_SIZE, MAGIC0, MAGIC1, SAMPLE_SIZE, T_HELLO, T_PING, T_PONG, T_RUMBLE, T_SENS, T_TEXT,
-  T_WELCOME, UDP_PORT, VERSION, type ControllerInfo, type Sample,
+  CAP_RUMBLE_FX, FX_FALLBACK, HEADER_SIZE, MAGIC0, MAGIC1, SAMPLE_SIZE, T_HELLO, T_PING, T_PONG, T_RUMBLE,
+  T_RUMBLE_FX, T_SENS, T_TEXT, T_WELCOME, UDP_PORT, VERSION, type ControllerInfo, type RumbleFx, type Sample,
 } from '../../shared/protocol.ts';
 
 export const PLAYER_COLORS: [number, number, number][] = [
@@ -87,6 +87,8 @@ export class Controller {
   lastSeen = 0;
   connected = true;
   gyroMaxRange = 34.9;
+  caps = 0;
+  appVersion = 0;
   buttons = 0;
   seq = new SeqTracker();
   rttMs = 0;
@@ -124,6 +126,7 @@ export class Controller {
       player: this.player, id: this.id, name: this.name, address: this.address, connected: this.connected,
       gyroMaxRange: this.gyroMaxRange, rateHz: Math.round(this.rateHz), rttMs: +this.rttMs.toFixed(2),
       lossPct: +this.seq.lossPct().toFixed(2), latencyMs: +this.latencyMs.toFixed(2),
+      caps: this.caps, appVersion: this.appVersion,
     };
   }
 }
@@ -185,11 +188,13 @@ export class UdpHub extends EventEmitter<UdpEvents> {
 
     switch (h.type) {
       case T_HELLO: {
-        // payload: f32 gyroMaxRange, u8 nameLen, name
+        // payload: f32 gyroMaxRange, u8 nameLen, name, [u8 caps, u16 versionCode] (app >= 1.2)
         if (msg.length >= HEADER_SIZE + 5) {
           c.gyroMaxRange = msg.readFloatLE(HEADER_SIZE);
           const len = msg[HEADER_SIZE + 4];
-          c.name = msg.subarray(HEADER_SIZE + 5, HEADER_SIZE + 5 + len).toString('utf8') || c.name;
+          const end = HEADER_SIZE + 5 + len;
+          c.name = msg.subarray(HEADER_SIZE + 5, end).toString('utf8') || c.name;
+          if (msg.length >= end + 3) { c.caps = msg[end]; c.appVersion = msg.readUInt16LE(end + 1); }
         }
         this.sendWelcome(c);
         this.sendPing(c);
@@ -251,6 +256,19 @@ export class UdpHub extends EventEmitter<UdpEvents> {
     b.writeUInt16LE(Math.max(1, Math.min(2000, ms | 0)), 0);
     b[2] = Math.max(1, Math.min(255, amp | 0));
     this.send(c, T_RUMBLE, b);
+  }
+
+  /** effetto di vibrazione; per le app vecchie una vibrazione semplice equivalente */
+  fx(player: number, fx: RumbleFx, intensity: number) {
+    const c = this.byPlayer(player);
+    if (!c || !FX_FALLBACK[fx]) return;
+    const k = Math.max(0, Math.min(1, intensity));
+    if (c.caps & CAP_RUMBLE_FX) {
+      this.send(c, T_RUMBLE_FX, Buffer.from([fx, Math.max(1, Math.round(k * 255))]));
+      return;
+    }
+    const [ms, amp] = FX_FALLBACK[fx];
+    this.rumble(player, ms, Math.max(40, amp * (0.4 + 0.6 * k)));
   }
 
   text(player: number, text: string) {

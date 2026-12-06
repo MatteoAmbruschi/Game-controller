@@ -50,7 +50,12 @@ class Engine(private val ctx: Context, private val controllerId: Int, private va
         private const val T_PING = 0x11
         private const val T_RUMBLE = 0x12
         private const val T_TEXT = 0x13
+        private const val T_RUMBLE_FX = 0x14
         private const val TIMEOUT_MS = 3000L
+        /** capacità annunciate nell'HELLO: bit 0 = effetti di vibrazione */
+        private const val CAPS = 1
+        /** deve coincidere con versionCode in app/build.gradle.kts */
+        const val APP_VERSION = 3
     }
 
     @Volatile var buttons: Int = 0
@@ -229,7 +234,7 @@ class Engine(private val ctx: Context, private val controllerId: Int, private va
 
     private fun helloLoop(gen: Int) {
         val name = (Build.MANUFACTURER + " " + Build.MODEL).take(40).toByteArray(Charsets.UTF_8)
-        val buf = ByteBuffer.allocate(HEADER + 5 + name.size).order(ByteOrder.LITTLE_ENDIAN)
+        val buf = ByteBuffer.allocate(HEADER + 5 + name.size + 3).order(ByteOrder.LITTLE_ENDIAN)
         var manualAddr: InetAddress? = null
         while (running && gen == generation) {
             buf.clear()
@@ -237,6 +242,8 @@ class Engine(private val ctx: Context, private val controllerId: Int, private va
             buf.putFloat(gyroMax)
             buf.put(name.size.toByte())
             buf.put(name)
+            buf.put(CAPS.toByte())
+            buf.putShort(APP_VERSION.toShort())
             val dests: List<InetAddress> = when {
                 manualHost != null -> {
                     if (manualAddr == null) manualAddr = try { InetAddress.getByName(manualHost) } catch (_: Exception) { null }
@@ -295,12 +302,38 @@ class Engine(private val ctx: Context, private val controllerId: Int, private va
                     val amp = buf[HEADER + 2].toInt() and 0xFF
                     vibrate(ms, amp)
                 }
+                T_RUMBLE_FX -> {
+                    if (pkt.length >= HEADER + 2) fx(buf[HEADER].toInt() and 0xFF, (buf[HEADER + 1].toInt() and 0xFF) / 255f)
+                }
                 T_TEXT -> {
                     val len = buf[HEADER].toInt() and 0xFF
                     hint = String(buf, HEADER + 1, minOf(len, pkt.length - HEADER - 1), Charsets.UTF_8)
                 }
             }
         }
+    }
+
+    /**
+     * Effetti di vibrazione: forme d'onda (durate ms, ampiezze 0-255) scalate dall'intensità k (0..1).
+     * Per "pronto" e "tocca a te" si usano gli effetti predefiniti di Android, più secchi.
+     */
+    fun fx(effect: Int, k: Float) {
+        if (!vibrator.hasVibrator()) return
+        val kk = k.coerceIn(0.05f, 1f)
+        fun amp(v: Int) = (v * (0.35f + 0.65f * kk)).toInt().coerceIn(1, 255)
+        val e: VibrationEffect = when (effect) {
+            1 -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+            6 -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
+            2 -> { // impatto: colpo pieno e coda che si smorza, più lunga se il colpo è forte
+                val tail = (30 + 70 * kk).toLong()
+                VibrationEffect.createWaveform(longArrayOf(16, 22, tail, tail), intArrayOf(amp(255), amp(190), amp(110), amp(45)), -1)
+            }
+            3 -> VibrationEffect.createWaveform(longArrayOf(12, 10, 28), intArrayOf(255, 0, amp(150)), -1)
+            4 -> VibrationEffect.createWaveform(longArrayOf(90, 80, 150), intArrayOf(amp(200), 0, amp(200)), -1)
+            5 -> VibrationEffect.createWaveform(longArrayOf(60, 60, 60, 60, 160), intArrayOf(amp(90), 0, amp(170), 0, amp(255)), -1)
+            else -> return
+        }
+        try { vibrator.vibrate(e) } catch (_: Exception) {}
     }
 
     fun vibrate(ms: Long, amp: Int) {

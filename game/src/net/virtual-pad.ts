@@ -7,7 +7,7 @@ import {
   BTN_A, BTN_B, BTN_DOWN, BTN_LEFT, BTN_MINUS, BTN_PLUS, BTN_RIGHT, BTN_UP, type Sample,
 } from '../../../shared/protocol.ts';
 import { type ControllerHub, KEYBOARD_PLAYER } from './controller.ts';
-import { type Quat, qMul } from '../input/quat.ts';
+import { type Quat, gravityAccel, qMul } from '../input/quat.ts';
 
 const RAD_PER_PX = 0.008;
 const TWIST_PER_PX = 0.002;
@@ -75,11 +75,12 @@ export class VirtualPad {
     const qs: Quat = [Math.sin(nTheta / 2), 0, 0, Math.cos(nTheta / 2)];
     const qt: Quat = [0, Math.sin(-nTwist / 2), 0, Math.cos(-nTwist / 2)];
     const q = qMul(qMul(BASE, qs), qt);
+    const a = gravityAccel(q);
     const sample: Sample = {
       t: now - this.t0,
       qx: q[0], qy: q[1], qz: q[2], qw: q[3],
       gx, gy, gz: 0,
-      ax: 0, ay: 9.81, az: 0,
+      ax: a[0], ay: a[1], az: a[2],
     };
     this.hub.ingest(KEYBOARD_PLAYER, this.buttons, [sample], true);
   }

@@ -23,7 +23,8 @@ e tiene un `WifiLock` `WIFI_MODE_FULL_LOW_LATENCY` (niente power-save del Wi-Fi)
 
 ## Telefono → PC
 **HELLO `0x01`** — ogni 1 s (ogni 0,5 s finché non connesso, in broadcast su subnet e 255.255.255.255).
-Payload: `f32 gyroMaxRange (rad/s)`, `u8 len`, `nome utf8`.
+Payload: `f32 gyroMaxRange (rad/s)`, `u8 len`, `nome utf8`, poi (app ≥ 1.2) `u8 capacità`, `u16 versionCode`.
+Capacità: bit 0 = supporta RUMBLE_FX. Il server legge i campi extra solo se presenti.
 
 **SENS `0x02`** — uno per ogni evento del giroscopio (200–500 Hz).
 `seq` = indice dell'ultimo campione. Payload: `u16 pulsanti`, `u8 n (≤3)`, `u8 pad`,
@@ -50,6 +51,12 @@ Pulsanti: A=1 B=2 SU=4 GIÙ=8 SINISTRA=16 DESTRA=32 PIÙ=64 MENO=128.
 | PING `0x11` (ogni 250 ms) | `f64 tempo server (ms)` |
 | RUMBLE `0x12` | `u16 durata ms`, `u8 ampiezza 1–255` |
 | TEXT `0x13` (inviato 2 volte) | `u8 len`, testo utf8 |
+| RUMBLE_FX `0x14` (app ≥ 1.2) | `u8 effetto`, `u8 intensità 1–255` |
+
+Effetti RUMBLE_FX (forme d'onda definite nell'app, scalate dall'intensità): 1 = pronto (click),
+2 = impatto (colpo + coda smorzata), 3 = punto dolce (colpo netto), 4 = errore (due colpi sordi),
+5 = in buca (tre impulsi crescenti), 6 = tocca a te (doppio tocco). Ai telefoni che non annunciano
+la capacità il server manda un RUMBLE semplice equivalente.
 
 Il server stima RTT e offset di clock (dal PING con RTT minimo), da cui la latenza
 telefono→server di ogni campione (`latencyMs`, visibile in `/debug.html`).

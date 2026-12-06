@@ -2,7 +2,7 @@
 // invia vibrazioni e testi. I campioni vengono consegnati subito (nell'handler del
 // messaggio, non nel frame di rendering) così l'impatto è rilevato col minimo ritardo.
 import {
-  BTN_A, decodeWsSamples, type ClientMsg, type ControllerInfo, type Sample, type ServerMsg,
+  BTN_A, decodeWsSamples, type ClientMsg, type ControllerInfo, type RumbleFx, type Sample, type ServerMsg,
 } from '../../../shared/protocol.ts';
 
 export const KEYBOARD_PLAYER = 9;
@@ -94,5 +94,7 @@ export class ControllerHub {
 
   private send(m: ClientMsg) { if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m)); }
   rumble(player: number, ms: number, amp = 200) { if (player !== KEYBOARD_PLAYER) this.send({ t: 'rumble', player, ms, amp }); }
+  /** vibrazione a effetto (forma d'onda nel telefono), intensità 0..1 */
+  fx(player: number, fx: RumbleFx, intensity = 1) { if (player !== KEYBOARD_PLAYER) this.send({ t: 'fx', player, fx, intensity }); }
   text(player: number, text: string) { if (player !== KEYBOARD_PLAYER) this.send({ t: 'text', player, text }); }
 }

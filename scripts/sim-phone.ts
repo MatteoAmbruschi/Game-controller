@@ -53,7 +53,8 @@ function send(s: Sample, buttons: number) {
 // script: telefono fermo puntato a terra, poi uno swing ogni 6 s
 let script: { s: Sample; a: boolean }[] = [];
 let k = 0;
-const idle: Sample = { t: 0, qx: Math.sin(Math.PI / 6), qy: 0, qz: 0, qw: Math.cos(Math.PI / 6), gx: 0, gy: 0, gz: 0, ax: 0, ay: 9.81, az: 0 };
+// fermo all'address: impugnatura a 30° (Rx 60°), accelerometro = gravità vista dal telefono
+const idle: Sample = { t: 0, qx: Math.sin(Math.PI / 6), qy: 0, qz: 0, qw: Math.cos(Math.PI / 6), gx: 0, gy: 0, gz: 0, ax: 0, ay: 9.81 * Math.sin(Math.PI / 3), az: 9.81 * Math.cos(Math.PI / 3) };
 setInterval(() => {
   const sw = synthSwing({ peak, twistDeg: (Math.random() - 0.5) * 10 });
   // breve pressione di A all'inizio (avvia la partita dal titolo / salta i risultati), poi swing senza pulsanti
